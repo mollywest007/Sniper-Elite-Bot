@@ -599,7 +599,7 @@ async def execute_user_trade(
     take_profit_percent: float = 50,
     stop_loss_percent: float = 20,
     auto_sell: bool = True,
-) -> None:
+) -> int:
     """Debit, ledger, and persist a trade/sniper atomically for one user."""
     if amount_sol <= 0:
         raise ValueError("Amount must be positive")
@@ -663,14 +663,15 @@ async def execute_user_trade(
                 user_id, wallet_id, contract_address, f"{amount_sol:.9f}",
                 f"{slippage_percent:.2f}", priority_fee,
             )
-            await conn.execute(
+            position = await conn.fetchrow(
                 """INSERT INTO positions
                    (telegram_user_id, wallet_id, token_symbol, token_name,
                     contract_address, amount_tokens, value_sol,
                     entry_price_sol, current_price_sol, pnl_percent, pnl_sol,
                     market_cap_usd, liquidity_usd,
                     take_profit_percent, stop_loss_percent, auto_sell)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,'0','0',$9,$10,$11,$12,$13)""",
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,'0','0',$9,$10,$11,$12,$13)
+                   RETURNING id""",
                 user_id,
                 wallet_id,
                 market.get("symbol") or "TOKEN",
@@ -685,6 +686,7 @@ async def execute_user_trade(
                 f"{stop_loss_percent:.2f}",
                 auto_sell,
             )
+            return int(position["id"])
 
 
 async def settle_position_if_triggered(

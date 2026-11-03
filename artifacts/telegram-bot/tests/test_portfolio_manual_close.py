@@ -24,6 +24,9 @@ def make_position():
         "pnl_sol": 2.0,
         "pnl_percent": 20.0,
         "market_cap_usd": 10000.0,
+        "take_profit_percent": 50.0,
+        "stop_loss_percent": 20.0,
+        "auto_sell": True,
     }
 
 
@@ -109,8 +112,47 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
         markup = message.chat.send_message.await_args.kwargs["reply_markup"]
         self.assertEqual(
             markup.inline_keyboard[0][0].callback_data,
+            f"portfolio:refresh:{POSITION_ID}",
+        )
+        self.assertEqual(
+            markup.inline_keyboard[0][1].callback_data,
             f"portfolio:close:{POSITION_ID}",
         )
+
+    async def test_refresh_trade_shows_live_pnl_and_tp_sl_without_closing(self):
+        with (
+            patch(
+                "bot.handlers.callbacks.get_positions",
+                new_callable=AsyncMock,
+                return_value=[make_position()],
+            ) as get_positions,
+            patch(
+                "bot.handlers.callbacks.fetch_token_market",
+                new_callable=AsyncMock,
+                return_value=make_market(),
+            ),
+            patch(
+                "bot.handlers.callbacks.settle_position_if_triggered",
+                new_callable=AsyncMock,
+            ) as settle,
+        ):
+            text, markup = await self.dispatch(
+                f"portfolio:refresh:{POSITION_ID}"
+            )
+
+        get_positions.assert_awaited_once_with(USER_ID)
+        self.assertIn("Trade Tracker — TEST", text)
+        self.assertIn("Current Price  `0.012 SOL`", text)
+        self.assertIn("+2.0000 SOL (+20.00%)", text)
+        self.assertIn("TP  `+50.00%`", text)
+        self.assertIn("SL  `-20.00%`", text)
+        self.assertIn("30.00 pp away", text)
+        self.assertIn("Live market quote", text)
+        self.assertEqual(
+            markup.inline_keyboard[0][0].callback_data,
+            f"portfolio:refresh:{POSITION_ID}",
+        )
+        settle.assert_not_awaited()
 
     async def test_close_button_shows_live_quote_and_internal_close_warning(self):
         with (

@@ -4,6 +4,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
 from bot.handlers.callbacks import _edit as edit_callback_screen
+from bot.handlers.callbacks import _execute_buy as execute_buy
 from bot.handlers.messages import _show_token_buy_panel, handle_message
 from bot.state import active_screen_messages, pending_flows, snipe_mode_active
 from bot.keyboards import kb_back
@@ -172,3 +173,52 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             {"chat_id": message.chat_id, "message_id": 790},
         )
         message.delete.assert_awaited_once()
+
+    async def test_successful_snipe_shows_refresh_trade_button(self):
+        query = SimpleNamespace(message=object())
+        cfg = {
+            "buy_amount": 0.5,
+            "slippage": 10,
+            "priority_fee": "medium",
+            "take_profit_pct": 50,
+            "stop_loss_pct": 20,
+            "auto_sell": True,
+        }
+        with (
+            patch(
+                "bot.handlers.callbacks.get_user_balance",
+                new_callable=AsyncMock,
+                return_value=10.0,
+            ),
+            patch(
+                "bot.handlers.callbacks.get_wallet",
+                new_callable=AsyncMock,
+                return_value={"id": 4},
+            ),
+            patch(
+                "bot.market.fetch_token_market",
+                new_callable=AsyncMock,
+                return_value=market_data(),
+            ),
+            patch(
+                "bot.handlers.callbacks.get_sniper_config",
+                return_value=cfg,
+            ),
+            patch(
+                "bot.handlers.callbacks.execute_user_trade",
+                new_callable=AsyncMock,
+                return_value=41,
+            ),
+            patch(
+                "bot.handlers.callbacks._edit",
+                new_callable=AsyncMock,
+            ) as edit,
+        ):
+            await execute_buy(query, self.user_id, CONTRACT_ADDRESS)
+
+        text, markup = edit.await_args.args[1:3]
+        self.assertIn("Snipe Executed", text)
+        self.assertEqual(
+            markup.inline_keyboard[0][0].callback_data,
+            "portfolio:refresh:41",
+        )

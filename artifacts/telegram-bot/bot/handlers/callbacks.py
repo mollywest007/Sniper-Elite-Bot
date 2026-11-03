@@ -30,7 +30,7 @@ from ..screens import (
     screen_sniper_panel, screen_sniper_edit,
     screen_withdraw_confirm, screen_recent_wins, screen_minimum_balance,
     screen_snipe_minimum_balance, screen_withdrawal_snipe_requirement,
-    trunc, f_sol, f_usd, f_pct,
+    trunc, f_sol, f_usd, f_pct, f_price,
 )
 from ..state import (
     registered_users, alert_subscribers, wallet_generated, snipe_mode_active,
@@ -163,6 +163,10 @@ async def _show_portfolio(query, user_id: int):
             symbol = str(position.get("token_symbol") or "Token")[:18]
             rows.append([
                 btn(
+                    f"🔄 Track {symbol}",
+                    f"portfolio:refresh:{int(position['id'])}",
+                ),
+                btn(
                     f"Close {symbol}",
                     f"portfolio:close:{int(position['id'])}",
                 )
@@ -177,6 +181,90 @@ async def _show_portfolio(query, user_id: int):
         [btn("◀ Main Menu", "menu:home")],
     ])
     return await _edit(query, text, InlineKeyboardMarkup(rows))
+
+
+async def _show_position_tracker(query, user_id: int, position_id: int):
+    position, market = await _get_user_position_and_market(user_id, position_id)
+    markup = kb(
+        [
+            btn("🔄 Refresh Trade", f"portfolio:refresh:{position_id}"),
+            btn("📊 Portfolio", "portfolio"),
+        ],
+    )
+    if not position:
+        return await _edit(
+            query,
+            "This position is no longer open. It may have been closed after "
+            "reaching its TP or SL level.",
+            kb_back("portfolio", "📊 Portfolio"),
+        )
+    if not market:
+        return await _edit(
+            query,
+            "A live quote is unavailable right now. The position remains open; "
+            "tap Refresh Trade to try again.",
+            markup,
+        )
+
+    try:
+        entry_price = float(position["entry_price_sol"])
+        current_price = float(market["price_sol"])
+        amount_tokens = float(position["amount_tokens"])
+        invested_sol = amount_tokens * entry_price
+        value_sol = amount_tokens * current_price
+        pnl_sol = value_sol - invested_sol
+        pnl_percent = pnl_sol / invested_sol * 100 if invested_sol else 0.0
+        take_profit = float(position.get("take_profit_percent") or 50)
+        stop_loss = float(position.get("stop_loss_percent") or 20)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        logger.warning("Could not calculate tracker values for position %s", position_id)
+        return await _edit(
+            query,
+            "Trade details are temporarily unavailable. Tap Refresh Trade to try again.",
+            markup,
+        )
+
+    symbol = str(position.get("token_symbol") or market.get("symbol") or "TOKEN")
+    symbol = symbol.replace("`", "")[:24]
+    take_profit_price = entry_price * (1 + take_profit / 100)
+    stop_loss_price = max(0.0, entry_price * (1 - stop_loss / 100))
+    auto_sell = bool(position.get("auto_sell", True))
+    if auto_sell and pnl_percent >= take_profit:
+        status = "TP level reached · auto-sell monitor will check the position"
+    elif auto_sell and pnl_percent <= -stop_loss:
+        status = "SL level reached · auto-sell monitor will check the position"
+    elif auto_sell:
+        status = "Open · TP/SL monitoring is active"
+    else:
+        status = "Open · auto-sell is off"
+
+    tp_distance = max(0.0, take_profit - pnl_percent)
+    sl_distance = max(0.0, pnl_percent + stop_loss)
+    pnl_sign = "+" if pnl_sol >= 0 else ""
+    text = (
+        f"📈 *Trade Tracker — {symbol}*\n\n"
+        f"Status         {status}\n"
+        f"Entry Price    `{f_price(entry_price)} SOL`\n"
+        f"Current Price  `{f_price(current_price)} SOL`\n"
+        f"Position Value `{f_sol(value_sol)} SOL`\n"
+        f"Unrealized P/L `{pnl_sign}{f_sol(pnl_sol)} SOL "
+        f"({f_pct(pnl_percent)})`\n\n"
+        f"🎯 TP  `+{take_profit:.2f}%` at `{f_price(take_profit_price)} SOL`"
+        + (
+            f" · `{tp_distance:.2f} pp away`\n"
+            if pnl_percent < take_profit
+            else " · threshold reached\n"
+        )
+        + f"🛡 SL  `-{stop_loss:.2f}%` at `{f_price(stop_loss_price)} SOL`"
+        + (
+            f" · `{sl_distance:.2f} pp away`\n"
+            if pnl_percent > -stop_loss
+            else " · threshold reached\n"
+        )
+        + f"Auto-sell  `{'ON' if auto_sell else 'OFF'}`\n\n"
+        "_Live market quote; displayed P/L is an estimate, not guaranteed proceeds._"
+    )
+    return await _edit(query, text, markup)
 
 
 async def _get_user_position_and_market(user_id: int, position_id: int):
@@ -240,7 +328,7 @@ async def _execute_buy(query, user_id: int, contract_address: str) -> None:
             kb_back("sniper:panel", "◀ Sniper Panel"),
         )
     try:
-        await execute_user_trade(
+        position_id = await execute_user_trade(
             user_id=user_id,
             wallet_id=w["id"],
             contract_address=contract_address,
@@ -299,8 +387,9 @@ async def _execute_buy(query, user_id: int, contract_address: str) -> None:
     await _edit(
         query, text,
         kb(
-            [btn("My Snipers", "sniper:list"),
-             btn("Portfolio",  "portfolio")],
+            [btn("🔄 Refresh Trade", f"portfolio:refresh:{position_id}"),
+             btn("📊 Portfolio", "portfolio")],
+            [btn("My Snipers", "sniper:list")],
             [btn("◀ Sniper Panel", "sniper:panel")],
         ),
     )
@@ -745,6 +834,19 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     # ── Portfolio ─────────────────────────────────────────────────────────
     if data == "portfolio":
         return await _show_portfolio(query, user_id)
+
+    if data.startswith("portfolio:refresh:"):
+        try:
+            position_id = int(data.rsplit(":", 1)[1])
+            if position_id <= 0:
+                raise ValueError
+        except ValueError:
+            return await _edit(
+                query,
+                "That position is not available.",
+                kb_back("portfolio", "📊 Portfolio"),
+            )
+        return await _show_position_tracker(query, user_id, position_id)
 
     if data.startswith(("portfolio:close:", "portfolio:confirm-close:")):
         action, raw_position_id = data.split(":")[1:3]
