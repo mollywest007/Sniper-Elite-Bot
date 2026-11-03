@@ -50,3 +50,7 @@ externalPort = 8081
 [userenv]
 
 [userenv.shared]
+
+[deployment]
+deploymentTarget = "vm"
+run = ["bash", "-lc", "cd artifacts/telegram-bot && uv run python main.py"]
