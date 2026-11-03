@@ -191,25 +191,81 @@ def screen_sniper_edit(cfg: dict) -> str:
     )
 
 
-def screen_recent_wins(gainers: list[dict] | None) -> str:
-    if not gainers:
+def screen_trade_history(trades: list[dict], page_number: int = 1) -> str:
+    if not trades:
+        empty_message = (
+            "No completed trades yet."
+            if page_number == 1
+            else "No completed trades on this page."
+        )
         return (
-            "🏆 *Recent Wins*\n\n"
-            "Couldn't reach live market data right now.\n\n"
-            "_Tap Refresh to try again_"
+            "📊 *My Trade History — Wins & Losses*\n\n"
+            f"{empty_message}\n\n"
+            "_Open positions are available in Portfolio._"
         )
+
+    wins = losses = even = 0
+    net_pnl = 0.0
+    known_results = 0
     lines = []
-    for g in gainers:
-        addr_short = trunc(g["address"], 4) if g["address"] else "N/A"
-        lines.append(
-            f"🟢 *{g['symbol']}*  {f_pct(g['price_change_24h'])}\n"
-            f"   MC {f_usd(g['market_cap'])}  ·  Liq {f_usd(g['liquidity'])}  ·  `{addr_short}`"
+    for trade in trades:
+        try:
+            pnl_sol = float(trade["pnl_sol"])
+            pnl_percent = float(trade["pnl_percent"])
+        except (KeyError, TypeError, ValueError):
+            pnl_sol = pnl_percent = None
+
+        if pnl_sol is None or pnl_percent is None:
+            icon, outcome, result = "⚪", "CLOSED", "P/L unavailable"
+        else:
+            known_results += 1
+            net_pnl += pnl_sol
+            if pnl_sol > 0:
+                wins += 1
+                icon, outcome = "🟢", "WIN"
+            elif pnl_sol < 0:
+                losses += 1
+                icon, outcome = "🔴", "LOSS"
+            else:
+                even += 1
+                icon, outcome = "⚪", "EVEN"
+            pnl_sign = "+" if pnl_sol > 0 else ""
+            result = (
+                f"`{pnl_sign}{f_sol(pnl_sol)} SOL` · `{f_pct(pnl_percent)}`"
+            )
+
+        symbol = str(trade.get("token_symbol") or "TOKEN").replace("`", "")[:24]
+        executed_at = trade.get("executed_at")
+        closed_at = (
+            executed_at.strftime("%d %b %H:%M")
+            if hasattr(executed_at, "strftime")
+            else "time unavailable"
         )
-    body = "\n\n".join(lines)
+        sell_price = trade.get("price_sol")
+        sell_price_text = (
+            f"{f_price(sell_price)} SOL"
+            if sell_price is not None
+            else "unavailable"
+        )
+        address = trunc(trade.get("contract_address"), 4)
+        lines.append(
+            f"{icon} {outcome} · `{symbol}`  {result}\n"
+            f"   Closed {closed_at} · Sell `{sell_price_text}` · CA `{address}`"
+        )
+
+    net_result = (
+        f"{f_sol(net_pnl)} SOL"
+        if known_results
+        else "unavailable"
+    )
     return (
-        "🏆 *Recent Wins*\n\n"
-        f"{body}\n\n"
-        "_Live top Solana gainers via DexScreener · tap Refresh for more_"
+        "📊 *My Trade History — Wins & Losses*\n\n"
+        f"Page {page_number} · newest closes first\n"
+        f"Results in this list: 🟢 `{wins}` wins · 🔴 `{losses}` losses"
+        f" · ⚪ `{even}` even\n"
+        f"Net realized P/L: `{net_result}`\n\n"
+        + "\n\n".join(lines)
+        + "\n\n_Completed closes only · open positions are in Portfolio._"
     )
 
 

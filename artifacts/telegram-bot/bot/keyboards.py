@@ -23,7 +23,7 @@ def kb_main(user_id: int | None = None) -> InlineKeyboardMarkup:
         [btn("⚡ Buy / Sell", "sniper:paste_ca"),   btn("📊 Positions", "portfolio")],
         [btn("🔔 Alerts", "alerts:menu"),           btn("⚙️ Settings", "settings:menu")],
         [btn("🔐 Security", "security:menu"),       btn("❓ Help", "help:show")],
-        [btn("🔎 Search Token", "search:token"),    btn("🏆 Recent Wins", "wins:show")],
+        [btn("🔎 Search Token", "search:token"),    btn("📊 Trade History", "wins:show")],
     ]
     return InlineKeyboardMarkup(rows)
 

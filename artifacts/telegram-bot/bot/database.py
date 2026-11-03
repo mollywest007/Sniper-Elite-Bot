@@ -895,6 +895,28 @@ async def get_trades(limit: int = 8, user_id: int | None = None) -> list[dict[st
         return [dict(r) for r in rows]
 
 
+async def get_trade_history(
+    user_id: int, limit: int = 12, offset: int = 0
+) -> list[dict[str, Any]]:
+    """Return this user's completed sell trades with realized P/L."""
+    await ensure_bot_user(user_id)
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, token_symbol, contract_address, amount_sol,
+                      price_sol, pnl_percent, pnl_sol, tx_hash, executed_at
+               FROM trades
+               WHERE telegram_user_id=$1
+                 AND type='sell'
+                 AND status='success'::trade_status
+               ORDER BY executed_at DESC
+               LIMIT $2 OFFSET $3""",
+            user_id,
+            max(1, min(int(limit), 50)),
+            max(0, min(int(offset), 1_000_000)),
+        )
+        return [dict(row) for row in rows]
+
+
 async def insert_trade(
     telegram_user_id: int,
     wallet_id: int,

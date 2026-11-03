@@ -10,7 +10,7 @@ from telegram.error import BadRequest, TelegramError
 from ..database import (
     credit_user_deposit, get_display_balance, get_user_balance, touch_bot_user,
     get_or_create_settings, update_settings,
-    get_user_transactions, get_snipers, execute_user_trade, update_sniper_status,
+    get_user_transactions, get_trade_history, get_snipers, execute_user_trade, update_sniper_status,
     get_positions, get_copy_trades, get_limit_orders, settle_position_if_triggered,
     get_successful_snipe_count,
     get_wallet, activate_wallet_account, debit_user_balance, get_wallet_valuation,
@@ -28,7 +28,7 @@ from ..keyboards import (
 from ..screens import (
     screen_welcome, screen_wallet, screen_wallet_setup, screen_deposit,
     screen_sniper_panel, screen_sniper_edit,
-    screen_withdraw_confirm, screen_recent_wins, screen_minimum_balance,
+    screen_withdraw_confirm, screen_trade_history, screen_minimum_balance,
     screen_snipe_minimum_balance, screen_withdrawal_snipe_requirement,
     trunc, f_sol, f_usd, f_pct, f_price,
 )
@@ -37,7 +37,7 @@ from ..state import (
     pending_flows, is_rate_limited, get_sniper_config,
     tracked_wallet_address, remember_active_screen,
 )
-from ..market import fetch_recent_solana_gainers, fetch_token_market
+from ..market import fetch_token_market
 from ..solana import WalletTransferError, send_sol_transfer
 from ..config import BOT_WALLET_ADDRESS
 from ..logger import logger
@@ -181,6 +181,38 @@ async def _show_portfolio(query, user_id: int):
         [btn("◀ Main Menu", "menu:home")],
     ])
     return await _edit(query, text, InlineKeyboardMarkup(rows))
+
+
+async def _show_trade_history(query, user_id: int, offset: int = 0):
+    page_size = 12
+    offset = max(0, min(int(offset), 1_000_000))
+    results = await get_trade_history(user_id, page_size + 1, offset)
+    has_older = len(results) > page_size
+    trades = results[:page_size]
+    page_number = offset // page_size + 1
+
+    rows = [[
+        btn(
+            "🔄 Refresh History",
+            "wins:show" if offset == 0 else f"wins:show:{offset}",
+        )
+    ]]
+    navigation = []
+    if offset:
+        navigation.append(
+            btn("◀ Newer", f"wins:show:{max(0, offset - page_size)}")
+        )
+    if has_older:
+        navigation.append(btn("Older ▶", f"wins:show:{offset + page_size}"))
+    if navigation:
+        rows.append(navigation)
+    rows.append([btn("◀ Main Menu", "menu:home")])
+
+    return await _edit(
+        query,
+        screen_trade_history(trades, page_number),
+        InlineKeyboardMarkup(rows),
+    )
 
 
 async def _show_position_tracker(query, user_id: int, position_id: int):
@@ -478,16 +510,16 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             kb_back("menu:home", "Cancel"),
         )
 
-    # ── Recent Wins ───────────────────────────────────────────────────────
-    if data == "wins:show":
-        gainers = await fetch_recent_solana_gainers(force_refresh=True)
-        return await _edit(
-            query, screen_recent_wins(gainers),
-            kb(
-                [btn("Refresh", "wins:show")],
-                [btn("◀ Main Menu", "menu:home")],
-            ),
-        )
+    # ── Personal trade history ────────────────────────────────────────────
+    if data == "wins:show" or data.startswith("wins:show:"):
+        parts = data.split(":")
+        try:
+            offset = int(parts[2]) if len(parts) == 3 else 0
+            if offset < 0:
+                raise ValueError
+        except ValueError:
+            offset = 0
+        return await _show_trade_history(query, user_id, offset)
 
     # ── Wallet ────────────────────────────────────────────────────────────
     if data == "wallet:show":
