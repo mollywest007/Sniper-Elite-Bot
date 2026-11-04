@@ -8,6 +8,8 @@ from ..state import (
     tracked_wallet_address, last_known_tracked_balance,
 )
 from ..logger import logger
+from ..market import fetch_sol_usd_price
+from ..pnl_card import build_pnl_caption, render_pnl_card
 
 
 _position_monitor_lock = asyncio.Lock()
@@ -107,30 +109,55 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                     continue
 
                 is_profit = result["reason"] == "take_profit"
-                title = "Take Profit Hit — Auto Sell" if is_profit else "Stop Loss Hit — Auto Sell"
-                pnl_label = "Profit" if is_profit else "Loss"
-                pnl_sign = "+" if result["pnl_sol"] >= 0 else ""
-                text = (
-                    f"{'✅' if is_profit else '🛑'} *{title}*\n\n"
-                    f"Token     `{result['symbol']}`\n"
-                    f"Exit      `{result['current_price_sol']:.9f} SOL`\n"
-                    f"Proceeds  `{result['value_sol']:.4f} SOL`\n"
-                    f"{pnl_label}    `{pnl_sign}{result['pnl_sol']:.4f} SOL "
-                    f"({pnl_sign}{result['pnl_percent']:.2f}%)`\n"
-                    f"Balance   `{result['balance_sol']:.4f} SOL`\n\n"
-                    "_The position was closed and the proceeds were added to your bot balance._"
+                title = (
+                    "✅ Take Profit Reached"
+                    if is_profit
+                    else "🛑 Stop Loss Reached"
                 )
                 try:
-                    await ctx.bot.send_message(
-                        int(user_id),
-                        text,
+                    sol_usd = await fetch_sol_usd_price()
+                except Exception as exc:
+                    logger.warning("Could not fetch SOL/USD for P/L card: %s", exc)
+                    sol_usd = None
+                caption = build_pnl_caption(
+                    title,
+                    result["symbol"],
+                    float(result["pnl_sol"]),
+                    float(result["pnl_percent"]),
+                    sol_usd,
+                    details=(
+                        f"Exit: `{result['current_price_sol']:.9f} SOL`",
+                        f"Proceeds: `{result['value_sol']:.4f} SOL`",
+                        f"Available: `{result['balance_sol']:.4f} SOL`",
+                    ),
+                    note=(
+                        "The portfolio position was closed internally; "
+                        "no on-chain sell transaction was sent."
+                    ),
+                )
+                try:
+                    await ctx.bot.send_photo(
+                        chat_id=int(user_id),
+                        photo=render_pnl_card(
+                            float(result["pnl_sol"]),
+                            sol_usd,
+                        ),
+                        caption=caption,
                         parse_mode=ParseMode.MARKDOWN,
                     )
                 except Exception as exc:
-                    logger.warning(
-                        "Could not send auto-sell notification for user %s: %s",
-                        user_id,
-                        exc,
-                    )
+                    logger.warning("Could not send P/L card to user %s: %s", user_id, exc)
+                    try:
+                        await ctx.bot.send_message(
+                            int(user_id),
+                            caption,
+                            parse_mode=ParseMode.MARKDOWN,
+                        )
+                    except Exception as fallback_exc:
+                        logger.warning(
+                            "Could not send close notification for user %s: %s",
+                            user_id,
+                            fallback_exc,
+                        )
         except Exception as exc:
             logger.error("Position monitor cycle failed: %s", exc)

@@ -56,7 +56,10 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
             chat=SimpleNamespace(
                 send_message=AsyncMock(
                     return_value=SimpleNamespace(chat_id=123, message_id=11)
-                )
+                ),
+                send_photo=AsyncMock(
+                    return_value=SimpleNamespace(chat_id=123, message_id=12)
+                ),
             ),
             delete=AsyncMock(),
         )
@@ -82,6 +85,9 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
         ):
             await handle_callback(update, SimpleNamespace())
             await asyncio.sleep(0)
+        if message.chat.send_photo.await_args:
+            sent = message.chat.send_photo.await_args
+            return sent.kwargs["caption"], sent.kwargs["reply_markup"]
         sent = message.chat.send_message.await_args
         return sent.args[0], sent.kwargs["reply_markup"]
 
@@ -204,6 +210,11 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
                 new_callable=AsyncMock,
                 return_value=settled,
             ) as settle,
+            patch(
+                "bot.handlers.callbacks.fetch_sol_usd_price",
+                new_callable=AsyncMock,
+                return_value=140.0,
+            ),
         ):
             text, markup = await self.dispatch(
                 f"portfolio:confirm-close:{POSITION_ID}"
@@ -217,6 +228,8 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
             user_id=USER_ID,
         )
         self.assertIn("Position Closed", text)
+        self.assertIn("+2.0000 SOL (+20.00%)", text)
+        self.assertIn("+$280.00", text)
         self.assertIn("internal portfolio close", text)
         self.assertEqual(markup.inline_keyboard[0][0].callback_data, "portfolio")
 

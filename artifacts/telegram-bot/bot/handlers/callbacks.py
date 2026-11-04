@@ -37,7 +37,8 @@ from ..state import (
     pending_flows, is_rate_limited, get_sniper_config,
     tracked_wallet_address, remember_active_screen,
 )
-from ..market import fetch_token_market
+from ..market import fetch_sol_usd_price, fetch_token_market
+from ..pnl_card import build_pnl_caption, render_pnl_card
 from ..solana import WalletTransferError, send_sol_transfer
 from ..config import BOT_WALLET_ADDRESS
 from ..logger import logger
@@ -74,6 +75,34 @@ async def _edit(query, text: str, markup: InlineKeyboardMarkup):
         return sent_message
     except TelegramError as e:
         logger.warning("Could not send Telegram screen replacement: %s", e)
+
+
+async def _send_pnl_card(
+    query,
+    caption: str,
+    markup: InlineKeyboardMarkup,
+    pnl_sol: float,
+    sol_usd: float | None,
+):
+    message = query.message
+    if not message:
+        return None
+    try:
+        sent_message = await message.chat.send_photo(
+            photo=render_pnl_card(pnl_sol, sol_usd),
+            caption=caption,
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=markup,
+        )
+    except Exception as exc:
+        logger.warning("Could not send P/L card; sending text instead: %s", exc)
+        return await _edit(query, caption, markup)
+
+    user = getattr(query, "from_user", None)
+    if user:
+        remember_active_screen(user.id, sent_message)
+    asyncio.create_task(_delete_replaced_message(message))
+    return sent_message
 
 
 async def _edit_in_place(query, text: str, markup: InlineKeyboardMarkup):
@@ -966,21 +995,36 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             )
 
         realized_pnl = float(result["pnl_sol"])
-        realized_sign = "+" if realized_pnl >= 0 else ""
-        return await _edit(
+        try:
+            sol_usd = await fetch_sol_usd_price()
+        except Exception as exc:
+            logger.warning("Could not fetch SOL/USD for P/L card: %s", exc)
+            sol_usd = None
+
+        caption = build_pnl_caption(
+            "✅ Position Closed",
+            result["symbol"],
+            realized_pnl,
+            float(result["pnl_percent"]),
+            sol_usd,
+            details=(
+                f"Proceeds: `{f_sol(result['value_sol'])} SOL`",
+                f"Available: `{f_sol(result['balance_sol'])} SOL`",
+            ),
+            note=(
+                "This was an internal portfolio close; no on-chain sell "
+                "transaction was sent."
+            ),
+        )
+        return await _send_pnl_card(
             query,
-            f"✅ *Position Closed*\n\n"
-            f"Token      `{result['symbol']}`\n"
-            f"Proceeds   `{f_sol(result['value_sol'])} SOL`\n"
-            f"Realized P/L  `{realized_sign}{f_sol(realized_pnl)} SOL "
-            f"({realized_sign}{float(result['pnl_percent']):.2f}%)`\n"
-            f"Available  `{f_sol(result['balance_sol'])} SOL`\n\n"
-            "This was an internal portfolio close; no on-chain sell "
-            "transaction was sent.",
+            caption,
             kb(
                 [btn("Portfolio", "portfolio")],
                 [btn("◀ Main Menu", "menu:home")],
             ),
+            realized_pnl,
+            sol_usd,
         )
 
 
