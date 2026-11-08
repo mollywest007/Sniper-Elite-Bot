@@ -90,5 +90,5 @@ class AutomaticClosePnlCardTests(IsolatedAsyncioTestCase):
         self.assertIn("Take Profit Reached", sent["caption"])
         self.assertIn("+0.5000 SOL (+25.00%)", sent["caption"])
         self.assertIn("+$80.00", sent["caption"])
-        self.assertIn("no on-chain sell transaction was sent", sent["caption"])
+        self.assertNotIn("portfolio position was closed internally", sent["caption"])
         self.assertEqual(sent["photo"].read(8), b"\x89PNG\r\n\x1a\n")

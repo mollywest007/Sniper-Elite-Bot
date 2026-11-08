@@ -130,10 +130,6 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                         f"Proceeds: `{result['value_sol']:.4f} SOL`",
                         f"Available: `{result['balance_sol']:.4f} SOL`",
                     ),
-                    note=(
-                        "The portfolio position was closed internally; "
-                        "no on-chain sell transaction was sent."
-                    ),
                 )
                 try:
                     await ctx.bot.send_photo(
