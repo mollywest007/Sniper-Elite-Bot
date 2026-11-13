@@ -1035,7 +1035,13 @@ async def refresh_user_positions(user_id: int) -> list[dict[str, Any]]:
     from .market import fetch_token_market
 
     quotes = await asyncio.gather(
-        *(fetch_token_market(p["contract_address"]) for p in positions),
+        *(
+            fetch_token_market(
+                p["contract_address"],
+                force_refresh=True,
+            )
+            for p in positions
+        ),
         return_exceptions=True,
     )
     async with pool().acquire() as conn:
@@ -1069,10 +1075,19 @@ async def refresh_user_positions(user_id: int) -> list[dict[str, Any]]:
     return await get_positions(user_id)
 
 
-async def get_wallet_valuation(user_id: int) -> dict[str, Any]:
-    """Return cash plus live-valued holdings for one Telegram account."""
-    positions = await refresh_user_positions(user_id)
-    cash_balance = await get_user_balance(user_id)
+async def get_wallet_valuation(
+    user_id: int,
+    *,
+    refresh_positions: bool = False,
+) -> dict[str, Any]:
+    """Return the latest stored valuation; live refresh is optional."""
+    position_reader = (
+        refresh_user_positions if refresh_positions else get_positions
+    )
+    positions, cash_balance = await asyncio.gather(
+        position_reader(user_id),
+        get_user_balance(user_id),
+    )
     positions_value = sum(float(p["value_sol"]) for p in positions)
     unrealized_pnl = sum(float(p["pnl_sol"]) for p in positions)
     return {

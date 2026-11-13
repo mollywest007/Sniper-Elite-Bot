@@ -75,7 +75,10 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 if position.get("contract_address")
             })
             quotes = await asyncio.gather(
-                *(fetch_token_market(address) for address in addresses),
+                *(
+                    fetch_token_market(address, force_refresh=True)
+                    for address in addresses
+                ),
                 return_exceptions=True,
             )
             quote_by_address = {
@@ -132,12 +135,14 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                     ),
                 )
                 try:
+                    photo = await asyncio.to_thread(
+                        render_pnl_card,
+                        float(result["pnl_sol"]),
+                        sol_usd,
+                    )
                     await ctx.bot.send_photo(
                         chat_id=int(user_id),
-                        photo=render_pnl_card(
-                            float(result["pnl_sol"]),
-                            sol_usd,
-                        ),
+                        photo=photo,
                         caption=caption,
                         parse_mode=ParseMode.MARKDOWN,
                     )

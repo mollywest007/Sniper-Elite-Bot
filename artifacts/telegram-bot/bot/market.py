@@ -11,6 +11,9 @@ _SOL_MINT = "So11111111111111111111111111111111111111112"
 _client: httpx.AsyncClient | None = None
 _cache: tuple[float, list[dict]] = (0.0, [])
 _sol_price_cache: tuple[float, float] = (0.0, 0.0)
+_token_market_cache: dict[str, tuple[float, dict]] = {}
+_TOKEN_MARKET_CACHE_TTL = 5.0
+_TOKEN_MARKET_CACHE_LIMIT = 256
 _gainers_rotation = 0
 _cache_lock = asyncio.Lock()
 
@@ -74,8 +77,22 @@ async def fetch_sol_usd_price() -> float | None:
     return await _fetch_sol_usd_price(_http_client())
 
 
-async def fetch_token_market(address: str) -> dict | None:
-    """Return a live SOL-denominated quote for a Solana token."""
+async def fetch_token_market(
+    address: str,
+    *,
+    force_refresh: bool = False,
+) -> dict | None:
+    """Return a recent SOL quote; force a network refresh for trade decisions."""
+    address = address.strip()
+    now = time.monotonic()
+    cached = _token_market_cache.get(address)
+    if (
+        not force_refresh
+        and cached
+        and now - cached[0] < _TOKEN_MARKET_CACHE_TTL
+    ):
+        return dict(cached[1])
+
     client = _http_client()
     pair = await _fetch_best_pair(client, address)
     if not pair:
@@ -104,7 +121,7 @@ async def fetch_token_market(address: str) -> dict | None:
     price_change = (pair.get("priceChange") or {}).get("h24")
     volume_24h = (pair.get("volume") or {}).get("h24")
     txns_24h = (pair.get("txns") or {}).get("h24") or {}
-    return {
+    market = {
         "symbol": base.get("symbol") or "TOKEN",
         "name": base.get("name") or "Unknown",
         "address": base.get("address") or address,
@@ -121,6 +138,11 @@ async def fetch_token_market(address: str) -> dict | None:
         "pair_address": pair.get("pairAddress") or "",
         "pair_url": pair.get("url") or "",
     }
+    _token_market_cache[address] = (time.monotonic(), market)
+    if len(_token_market_cache) > _TOKEN_MARKET_CACHE_LIMIT:
+        oldest = min(_token_market_cache, key=lambda key: _token_market_cache[key][0])
+        _token_market_cache.pop(oldest, None)
+    return dict(market)
 
 
 async def fetch_recent_solana_gainers(

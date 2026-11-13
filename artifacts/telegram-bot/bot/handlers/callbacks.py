@@ -88,8 +88,9 @@ async def _send_pnl_card(
     if not message:
         return None
     try:
+        photo = await asyncio.to_thread(render_pnl_card, pnl_sol, sol_usd)
         sent_message = await message.chat.send_photo(
-            photo=render_pnl_card(pnl_sol, sol_usd),
+            photo=photo,
             caption=caption,
             parse_mode=ParseMode.MARKDOWN,
             reply_markup=markup,
@@ -338,7 +339,10 @@ async def _get_user_position_and_market(user_id: int, position_id: int):
         return None, None
 
     try:
-        market = await fetch_token_market(position["contract_address"])
+        market = await fetch_token_market(
+            position["contract_address"],
+            force_refresh=True,
+        )
         price_sol = float(market["price_sol"]) if market else 0
         if price_sol <= 0:
             return position, None
@@ -380,7 +384,7 @@ async def _execute_buy(query, user_id: int, contract_address: str) -> None:
             kb_back("sniper:panel", "◀ Sniper Panel"),
         )
     from ..market import fetch_token_market
-    market = await fetch_token_market(contract_address)
+    market = await fetch_token_market(contract_address, force_refresh=True)
     if not market:
         return await _edit(
             query,

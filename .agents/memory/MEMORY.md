@@ -1,5 +1,6 @@
 - [Vite workflow stdin fix](vite-workflow-stdin.md) — Vite exits in non-TTY workflow env; fix: `tail -f /dev/null | vite ...` in dev script; also covers bad port 21142 and enum import paths.
 - [Python bot architecture](python-bot-architecture.md) — Python bot replaced Node.js grammY bot; uses python-telegram-bot 21.3 + asyncpg; modular layout under artifacts/telegram-bot/bot/.
+- [Quote freshness boundaries](market-quote-freshness.md) — keep portfolio screens responsive with snapshots while forcing fresh quotes for trading and TP/SL.
 - [Post-import/re-clone setup steps](post-import-setup.md) — pnpm install, build api-server, db push, and TELEGRAM_BOT_TOKEN secret are all needed fresh after every import; none are in git.
 - [No-logo UI preference](telegram-bot-branding.md) — keep logos and banner imagery off web and Telegram screens, including deposit flows.
 - [Telegram bot profile description](telegram-bot-profile.md) — retain the user's exact description in both Telegram profile description fields.
