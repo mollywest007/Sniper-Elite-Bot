@@ -11,14 +11,19 @@ def kb(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
 
 
 def kb_main(user_id: int | None = None) -> InlineKeyboardMarkup:
+    wallet_label = (
+        "💼 Wallet"
+        if (user_id is not None and user_id in wallet_generated)
+        else "💼 Start Your Wallet"
+    )
     wallet_target = "wallet:panel" if (user_id is not None and user_id in wallet_generated) else "wallet:show"
     rows = [
-        [btn("Buy", "sniper:paste_ca"), btn("Sell", "sell:menu")],
-        [btn("Positions", "portfolio"), btn("Wallet", wallet_target)],
-        [btn("Sniper", "sniper:panel"), btn("Alerts", "alerts:menu")],
-        [btn("Trade History", "wins:show"), btn("Withdraw", "withdraw:start")],
-        [btn("Settings", "settings:menu"), btn("Security", "security:menu")],
-        [btn("Help", "help:show"), btn("Refresh", "menu:refresh")],
+        [btn(wallet_label, wallet_target),          btn("🔄 Refresh", "menu:refresh")],
+        [btn("🎯 AI Sniper", "sniper:panel"),       btn("👥 Copy Trade", "copy:menu")],
+        [btn("⚡ Buy / Sell", "sniper:paste_ca"),   btn("📊 Positions", "portfolio")],
+        [btn("🔔 Alerts", "alerts:menu"),           btn("⚙️ Settings", "settings:menu")],
+        [btn("🔐 Security", "security:menu"),       btn("❓ Help", "help:show")],
+        [btn("🔎 Search Token", "search:token"),    btn("📊 Trade History", "wins:show")],
     ]
     return InlineKeyboardMarkup(rows)
 
@@ -36,6 +41,7 @@ def kb_sniper(cfg: dict) -> InlineKeyboardMarkup:
             btn("✏️ Edit Config", "sniper:edit"),
         ],
         [btn("📋 Paste CA to Snipe", "sniper:paste_ca"), btn("🗂 My Snipers", "sniper:list")],
+        [btn("👥 Copy Trade", "copy:menu"),              btn("📌 Limit Orders", "limits:menu")],
         [btn("◀️ Back", "menu:home")],
     )
 
@@ -50,7 +56,7 @@ def kb_wallet() -> InlineKeyboardMarkup:
 
 def kb_wallet_setup() -> InlineKeyboardMarkup:
     return kb(
-        [btn("✅ Activate Account", "wallet:setup:confirm")],
+        [btn("✅ Start Wallet", "wallet:setup:confirm")],
         [btn("◀️ Back to Menu", "wallet:setup:cancel")],
     )
 

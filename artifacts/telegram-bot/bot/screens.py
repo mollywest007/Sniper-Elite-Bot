@@ -44,52 +44,33 @@ def f_price(v) -> str:
 
 
 def screen_welcome(balance: float | None) -> str:
-    if balance is not None:
-        account_status = "✅ Account  `Ready`"
-        wallet_status = f"💼 Wallet value  `{f_sol(balance)} SOL`"
-        setup_note = ""
-    else:
-        account_status = "🟡 Account  `Setup needed`"
-        wallet_status = "💼 Wallet value  `—`"
-        setup_note = (
-            "\nTap *Wallet* to activate your bot account on the shared wallet. "
-            "This doesn't import another wallet; never send a private key or "
-            "recovery phrase.\n"
-        )
-
+    wallet_status = (
+        f"Wallet Value   `{f_sol(balance)} SOL`"
+        if balance is not None
+        else "Wallet Setup   _Not started_"
+    )
+    next_step = (
+        "Get started — tap *Wallet* below"
+        if balance is not None
+        else "Get started — tap *Start Your Wallet* below"
+    )
     return (
-        "⚡ *Phase Snipe*\n"
-        "_Your Solana trading control center, right inside Telegram._\n\n"
-        "Explore token markets, tune your strategy settings, monitor positions, "
-        "and manage your bot account from one place.\n\n"
-        "🔎 *Live token insights*  ·  Search a Solana address and review price, "
-        "liquidity, volume, 24h movement, and pair details.\n"
-        "🎛️ *Strategy controls*  ·  Configure buy size, slippage, priority fee, "
-        "and take-profit / stop-loss levels.\n"
-        "📊 *Position monitoring*  ·  Refresh quotes and follow position value, "
-        "estimated P/L, and TP/SL levels.\n"
-        "📚 *Trade journal*  ·  Review recorded closes, wins, and losses.\n"
-        "💼 *Wallet tools*  ·  Check your bot-account balance, verify deposits, "
-        "view transactions, and request eligible SOL withdrawals.\n"
-        "🔔 *Wallet alerts*  ·  Track SOL balance changes for an address you choose.\n\n"
-        "⚠️ *Trading transparency*\n"
-        "Buy and close actions currently update the bot's internal portfolio; "
-        "they do not submit token swaps on-chain. TP/SL checks can notify and "
-        "close the internal record, not sell tokens. P/L is an estimate based "
-        "on market quotes, not guaranteed proceeds.\n\n"
-        f"{account_status}\n"
-        f"{wallet_status}\n"
-        f"{setup_note}\n"
-        "Choose an action below."
+        "*Main Menu*\n"
+        "_Hyperspeed Solana Sniper Bot_\n\n"
+        "*FEATURES*\n"
+        "AI-Powered Sniping\n"
+        "Copy Trading System\n"
+        "Real-Time Market Data\n"
+        "Advanced Risk Management\n\n"
+        f"{wallet_status}\n\n"
+        f"{next_step}"
     )
 
 
 def screen_wallet_setup() -> str:
     return (
-        "💼 *Wallet Setup*\n\n"
-        "Activate your account on the bot's shared wallet. This doesn't import "
-        "another wallet.\n\n"
-        "_Never send a private key or recovery phrase._"
+        "💼 *Start Your Wallet*\n\n"
+        "Set up your wallet to get started."
     )
 
 

@@ -11,7 +11,7 @@ from ..database import (
     credit_user_deposit, get_display_balance, get_user_balance, touch_bot_user,
     get_or_create_settings, update_settings,
     get_user_transactions, get_trade_history, get_snipers, execute_user_trade, update_sniper_status,
-    get_positions, settle_position_if_triggered,
+    get_positions, get_copy_trades, get_limit_orders, settle_position_if_triggered,
     get_successful_snipe_count,
     get_wallet, activate_wallet_account, debit_user_balance, get_wallet_valuation,
     InsufficientSnipeBalanceError, normalise_withdrawal_amount,
@@ -901,19 +901,6 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     if data == "portfolio":
         return await _show_portfolio(query, user_id)
 
-    if data == "sell:menu":
-        return await _edit(
-            query,
-            "↗️ *Sell / Manage Positions*\n\n"
-            "Open Positions to review or close a tracked position. Closing "
-            "only updates the bot's internal portfolio; it does not submit "
-            "an on-chain sell transaction.",
-            kb(
-                [btn("View Positions", "portfolio")],
-                [btn("Main Menu", "menu:home")],
-            ),
-        )
-
     if data.startswith("portfolio:refresh:"):
         try:
             position_id = int(data.rsplit(":", 1)[1])
@@ -1150,10 +1137,36 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             kb_back("security:menu", "◀ Security"),
         )
 
-    # Old buttons from previously sent menus should return users to the
-    # current menu rather than presenting options that are no longer offered.
-    if data in {"copy:menu", "limits:menu"} or data.startswith("feature:unavailable:"):
-        return await _show_main_menu(query, user_id)
+    # ── Copy Trades ───────────────────────────────────────────────────────
+    if data == "copy:menu":
+        cts = await get_copy_trades(5, user_id)
+        text = "👥 *Copy Trading*\n\n"
+        if not cts:
+            text += "No copy targets yet.\n\nUse: `copy <wallet> [sol]`"
+        else:
+            for ct in cts:
+                dot = "Active" if ct["status"] == "active" else "Paused"
+                text += (
+                    f"{dot} {ct.get('target_alias') or 'Target'}  "
+                    f"`{f_sol(ct['amount_sol'])} SOL`  {ct['trades_copied']} copied\n"
+                )
+        return await _edit(query, text, kb_back("sniper:panel", "◀ Sniper Panel"))
+
+    if data == "limits:menu":
+        orders = await get_limit_orders(5, user_id)
+        text = "📌 *Limit Orders*\n\n"
+        if not orders:
+            text += "No limit orders.\n\nUse: `limit <ca> tp:<pct> sl:<pct>`"
+        else:
+            for o in orders:
+                dot = "Active" if o["status"] == "active" else "Completed"
+                line = f"{dot} {o['token_symbol']}"
+                if o.get("take_profit_percent"):
+                    line += f"  TP +{o['take_profit_percent']}%"
+                if o.get("stop_loss_percent"):
+                    line += f"  SL -{o['stop_loss_percent']}%"
+                text += line + "\n"
+        return await _edit(query, text, kb_back("sniper:panel", "◀ Sniper Panel"))
 
     # ── Help ──────────────────────────────────────────────────────────────
     if data == "help:show":

@@ -56,10 +56,9 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         self.assertNotIn(self.user_id, wallet_generated)
         get_valuation.assert_not_awaited()
-        self.assertIn("Account", message.reply_text.await_args.args[0])
-        self.assertIn("Setup needed", message.reply_text.await_args.args[0])
-        button = message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[1][1]
-        self.assertEqual(button.text, "Wallet")
+        self.assertIn("Wallet Setup", message.reply_text.await_args.args[0])
+        button = message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertEqual(button.text, "💼 Start Your Wallet")
         self.assertEqual(button.callback_data, "wallet:show")
 
     async def test_wallet_command_prompts_before_activation(self):
@@ -80,15 +79,16 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
             await cmd_wallet(update, None)
 
         get_valuation.assert_not_awaited()
-        setup_text = message.reply_text.await_args.args[0]
-        self.assertIn("doesn't import another wallet", setup_text)
-        self.assertIn("shared wallet", setup_text)
+        self.assertEqual(
+            message.reply_text.await_args.args[0],
+            "💼 *Start Your Wallet*\n\nSet up your wallet to get started.",
+        )
         markup = message.reply_text.await_args.kwargs["reply_markup"]
         self.assertEqual(
             markup.inline_keyboard[0][0].callback_data,
             "wallet:setup:confirm",
         )
-        self.assertEqual(markup.inline_keyboard[0][0].text, "✅ Activate Account")
+        self.assertEqual(markup.inline_keyboard[0][0].text, "✅ Start Wallet")
         self.assertNotIn(self.user_id, wallet_generated)
 
     async def test_confirm_activates_account_and_shows_wallet(self):
