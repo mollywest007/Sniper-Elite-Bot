@@ -11,7 +11,7 @@ from ..database import (
     credit_user_deposit, get_display_balance, get_user_balance, touch_bot_user,
     get_or_create_settings, update_settings,
     get_user_transactions, get_trade_history, get_snipers, execute_user_trade, update_sniper_status,
-    get_positions, get_copy_trades, get_limit_orders, settle_position_if_triggered,
+    get_positions, settle_position_if_triggered,
     get_successful_snipe_count,
     get_wallet, activate_wallet_account, debit_user_balance, get_wallet_valuation,
     InsufficientSnipeBalanceError, normalise_withdrawal_amount,
@@ -1150,68 +1150,10 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             kb_back("security:menu", "◀ Security"),
         )
 
-    # ── Copy Trades ───────────────────────────────────────────────────────
-    if data == "copy:menu":
-        cts = await get_copy_trades(5, user_id)
-        text = "👥 *Copy Trading*\n\n"
-        if not cts:
-            text += "No copy targets yet."
-        else:
-            for ct in cts:
-                dot = "Active" if ct["status"] == "active" else "Paused"
-                text += (
-                    f"{dot} {ct.get('target_alias') or 'Target'}  "
-                    f"`{f_sol(ct['amount_sol'])} SOL`  {ct['trades_copied']} copied\n"
-                )
-        text += (
-            "\nCreating or starting copy trades isn't available in this bot yet."
-        )
-        return await _edit(
-            query,
-            text,
-            kb(
-                [btn("Sniper", "sniper:panel"), btn("Main Menu", "menu:home")],
-            ),
-        )
-
-    if data == "limits:menu":
-        orders = await get_limit_orders(5, user_id)
-        text = "📌 *Limit Orders*\n\n"
-        if not orders:
-            text += "No saved limit orders."
-        else:
-            for o in orders:
-                dot = "Active" if o["status"] == "active" else "Completed"
-                line = f"{dot} {o['token_symbol']}"
-                if o.get("take_profit_percent"):
-                    line += f"  TP +{o['take_profit_percent']}%"
-                if o.get("stop_loss_percent"):
-                    line += f"  SL -{o['stop_loss_percent']}%"
-                text += line + "\n"
-        text += "\nCreating or editing limit orders isn't available here yet."
-        return await _edit(
-            query,
-            text,
-            kb(
-                [btn("Sniper", "sniper:panel"), btn("Main Menu", "menu:home")],
-            ),
-        )
-
-    if data.startswith("feature:unavailable:"):
-        feature_key = data.rsplit(":", 1)[1]
-        feature_names = {
-            "dca": "DCA Orders",
-            "tranches": "Tranches",
-            "rewards": "Rewards",
-            "watchlist": "Watchlist",
-        }
-        feature_name = feature_names.get(feature_key)
-        if feature_name:
-            return await _edit(
-                query,
-                f"*{feature_name}*\n\nThis feature isn't available in the bot yet.",
-                kb_back("menu:home", "Main Menu"),
-            )
+    # Old buttons from previously sent menus should return users to the
+    # current menu rather than presenting options that are no longer offered.
+    if data in {"copy:menu", "limits:menu"} or data.startswith("feature:unavailable:"):
+        return await _show_main_menu(query, user_id)
 
     # ── Help ──────────────────────────────────────────────────────────────
     if data == "help:show":

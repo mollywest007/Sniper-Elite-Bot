@@ -14,22 +14,10 @@ def kb_main(user_id: int | None = None) -> InlineKeyboardMarkup:
     wallet_target = "wallet:panel" if (user_id is not None and user_id in wallet_generated) else "wallet:show"
     rows = [
         [btn("Buy", "sniper:paste_ca"), btn("Sell", "sell:menu")],
-        [
-            btn("Positions", "portfolio"),
-            btn("Limit Orders", "limits:menu"),
-            btn("DCA Orders", "feature:unavailable:dca"),
-        ],
-        [btn("Copy Trade", "copy:menu"), btn("Sniper", "sniper:panel")],
-        [
-            btn("Tranches", "feature:unavailable:tranches"),
-            btn("Rewards", "feature:unavailable:rewards"),
-            btn("Watchlist", "feature:unavailable:watchlist"),
-        ],
-        [
-            btn("Withdraw", "withdraw:start"),
-            btn("Import Wallet", wallet_target),
-            btn("Settings", "settings:menu"),
-        ],
+        [btn("Positions", "portfolio"), btn("Wallet", wallet_target)],
+        [btn("Sniper", "sniper:panel"), btn("Alerts", "alerts:menu")],
+        [btn("Trade History", "wins:show"), btn("Withdraw", "withdraw:start")],
+        [btn("Settings", "settings:menu"), btn("Security", "security:menu")],
         [btn("Help", "help:show"), btn("Refresh", "menu:refresh")],
     ]
     return InlineKeyboardMarkup(rows)
@@ -48,7 +36,6 @@ def kb_sniper(cfg: dict) -> InlineKeyboardMarkup:
             btn("✏️ Edit Config", "sniper:edit"),
         ],
         [btn("📋 Paste CA to Snipe", "sniper:paste_ca"), btn("🗂 My Snipers", "sniper:list")],
-        [btn("👥 Copy Trade", "copy:menu"),              btn("📌 Limit Orders", "limits:menu")],
         [btn("◀️ Back", "menu:home")],
     )
 

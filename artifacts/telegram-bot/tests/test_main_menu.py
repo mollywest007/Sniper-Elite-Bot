@@ -20,21 +20,21 @@ class MainMenuTests(IsolatedAsyncioTestCase):
         if self.was_ready:
             wallet_generated.add(self.user_id)
 
-    def test_main_menu_matches_requested_six_row_layout(self):
+    def test_main_menu_only_shows_available_features(self):
         rows = kb_main(self.user_id).inline_keyboard
         self.assertEqual(
             [[button.text for button in row] for row in rows],
             [
                 ["Buy", "Sell"],
-                ["Positions", "Limit Orders", "DCA Orders"],
-                ["Copy Trade", "Sniper"],
-                ["Tranches", "Rewards", "Watchlist"],
-                ["Withdraw", "Import Wallet", "Settings"],
+                ["Positions", "Wallet"],
+                ["Sniper", "Alerts"],
+                ["Trade History", "Withdraw"],
+                ["Settings", "Security"],
                 ["Help", "Refresh"],
             ],
         )
 
-    def test_buttons_have_routes_for_supported_and_unavailable_features(self):
+    def test_visible_buttons_use_supported_routes(self):
         rows = kb_main(self.user_id).inline_keyboard
         callbacks = {
             button.text: button.callback_data
@@ -44,10 +44,14 @@ class MainMenuTests(IsolatedAsyncioTestCase):
         self.assertEqual(callbacks["Buy"], "sniper:paste_ca")
         self.assertEqual(callbacks["Sell"], "sell:menu")
         self.assertEqual(callbacks["Positions"], "portfolio")
-        self.assertEqual(callbacks["DCA Orders"], "feature:unavailable:dca")
-        self.assertEqual(callbacks["Watchlist"], "feature:unavailable:watchlist")
+        self.assertEqual(callbacks["Wallet"], "wallet:show")
+        self.assertEqual(callbacks["Alerts"], "alerts:menu")
+        self.assertEqual(callbacks["Trade History"], "wins:show")
         self.assertEqual(callbacks["Withdraw"], "withdraw:start")
-        self.assertEqual(callbacks["Import Wallet"], "wallet:show")
+        self.assertFalse(
+            {"Limit Orders", "DCA Orders", "Copy Trade", "Tranches",
+             "Rewards", "Watchlist", "Import Wallet"} & set(callbacks)
+        )
 
     def test_dashboard_is_lively_but_discloses_internal_only_trading(self):
         dashboard = screen_welcome(1.25)
@@ -62,7 +66,7 @@ class MainMenuTests(IsolatedAsyncioTestCase):
     def test_dashboard_explains_wallet_setup_without_inviting_key_sharing(self):
         dashboard = screen_welcome(None)
         self.assertIn("Setup needed", dashboard)
-        self.assertIn("External wallet imports aren't supported", dashboard)
+        self.assertIn("doesn't import another wallet", dashboard)
         self.assertIn("never send a private key", dashboard)
 
     async def test_sell_entry_discloses_internal_only_close(self):
@@ -94,25 +98,36 @@ class MainMenuTests(IsolatedAsyncioTestCase):
             "portfolio",
         )
 
-    async def test_unavailable_feature_button_says_not_available(self):
-        query = SimpleNamespace(
-            data="feature:unavailable:dca",
-            answer=AsyncMock(),
-            message=SimpleNamespace(),
-        )
-        update = SimpleNamespace(
-            callback_query=query,
-            effective_user=SimpleNamespace(id=self.user_id),
-        )
-        with (
-            patch(
-                "bot.handlers.callbacks._touch_user_in_background",
-                new_callable=AsyncMock,
-            ),
-            patch("bot.handlers.callbacks.is_rate_limited", return_value=False),
-            patch("bot.handlers.callbacks._edit", new_callable=AsyncMock) as edit,
+    async def test_old_unavailable_buttons_return_to_main_menu(self):
+        for callback_data in (
+            "feature:unavailable:dca",
+            "copy:menu",
+            "limits:menu",
         ):
-            await handle_callback(update, None)
+            with self.subTest(callback_data=callback_data):
+                query = SimpleNamespace(
+                    data=callback_data,
+                    answer=AsyncMock(),
+                    message=SimpleNamespace(),
+                )
+                update = SimpleNamespace(
+                    callback_query=query,
+                    effective_user=SimpleNamespace(id=self.user_id),
+                )
+                with (
+                    patch(
+                        "bot.handlers.callbacks._touch_user_in_background",
+                        new_callable=AsyncMock,
+                    ),
+                    patch(
+                        "bot.handlers.callbacks.is_rate_limited",
+                        return_value=False,
+                    ),
+                    patch(
+                        "bot.handlers.callbacks._show_main_menu",
+                        new_callable=AsyncMock,
+                    ) as show_main,
+                ):
+                    await handle_callback(update, None)
 
-        self.assertIn("DCA Orders", edit.await_args.args[1])
-        self.assertIn("isn't available", edit.await_args.args[1])
+                show_main.assert_awaited_once()

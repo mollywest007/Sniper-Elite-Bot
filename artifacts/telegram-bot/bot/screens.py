@@ -52,8 +52,9 @@ def screen_welcome(balance: float | None) -> str:
         account_status = "🟡 Account  `Setup needed`"
         wallet_status = "💼 Wallet value  `—`"
         setup_note = (
-            "\nTap *Import Wallet* to activate your bot account. External wallet "
-            "imports aren't supported; never send a private key or recovery phrase.\n"
+            "\nTap *Wallet* to activate your bot account on the shared wallet. "
+            "This doesn't import another wallet; never send a private key or "
+            "recovery phrase.\n"
         )
 
     return (
@@ -86,8 +87,8 @@ def screen_welcome(balance: float | None) -> str:
 def screen_wallet_setup() -> str:
     return (
         "💼 *Wallet Setup*\n\n"
-        "External wallet imports aren't supported. Activate your account on "
-        "the bot's shared wallet instead.\n\n"
+        "Activate your account on the bot's shared wallet. This doesn't import "
+        "another wallet.\n\n"
         "_Never send a private key or recovery phrase._"
     )
 
