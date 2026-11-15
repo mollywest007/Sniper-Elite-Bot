@@ -56,7 +56,8 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         self.assertNotIn(self.user_id, wallet_generated)
         get_valuation.assert_not_awaited()
-        self.assertIn("Wallet Setup", message.reply_text.await_args.args[0])
+        self.assertIn("Account", message.reply_text.await_args.args[0])
+        self.assertIn("Setup needed", message.reply_text.await_args.args[0])
         button = message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[4][1]
         self.assertEqual(button.text, "Import Wallet")
         self.assertEqual(button.callback_data, "wallet:show")

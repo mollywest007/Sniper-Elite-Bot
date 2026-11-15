@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from bot.handlers.callbacks import handle_callback
 from bot.keyboards import kb_main
+from bot.screens import screen_welcome
 from bot.state import wallet_generated
 
 
@@ -47,6 +48,20 @@ class MainMenuTests(IsolatedAsyncioTestCase):
         self.assertEqual(callbacks["Watchlist"], "feature:unavailable:watchlist")
         self.assertEqual(callbacks["Withdraw"], "withdraw:start")
         self.assertEqual(callbacks["Import Wallet"], "wallet:show")
+
+    def test_dashboard_is_lively_but_discloses_internal_only_trading(self):
+        dashboard = screen_welcome(1.25)
+        self.assertIn("⚡ *Phase Snipe*", dashboard)
+        self.assertIn("🔎 *Token research*", dashboard)
+        self.assertIn("📈 *Position tracker*", dashboard)
+        self.assertIn("do not submit token swaps on-chain", dashboard)
+        self.assertIn("P/L is an estimate", dashboard)
+
+    def test_dashboard_explains_wallet_setup_without_inviting_key_sharing(self):
+        dashboard = screen_welcome(None)
+        self.assertIn("Setup needed", dashboard)
+        self.assertIn("External wallet imports aren't supported", dashboard)
+        self.assertIn("never send a private key", dashboard)
 
     async def test_sell_entry_discloses_internal_only_close(self):
         message = SimpleNamespace()

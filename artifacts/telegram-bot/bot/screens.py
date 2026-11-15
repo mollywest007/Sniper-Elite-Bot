@@ -44,14 +44,35 @@ def f_price(v) -> str:
 
 
 def screen_welcome(balance: float | None) -> str:
-    wallet_status = (
-        f"Wallet Value  `{f_sol(balance)} SOL`"
-        if balance is not None
-        else "Wallet Setup  _Not started_"
-    )
+    if balance is not None:
+        account_status = "✅ Account  `Ready`"
+        wallet_status = f"💼 Wallet value  `{f_sol(balance)} SOL`"
+        setup_note = ""
+    else:
+        account_status = "🟡 Account  `Setup needed`"
+        wallet_status = "💼 Wallet value  `—`"
+        setup_note = (
+            "\nTap *Import Wallet* to activate your bot account. External wallet "
+            "imports aren't supported; never send a private key or recovery phrase.\n"
+        )
+
     return (
-        "*Trading Menu*\n\n"
-        f"{wallet_status}\n\n"
+        "⚡ *Phase Snipe*\n"
+        "_Solana token and portfolio dashboard_\n\n"
+        "Review token markets, set your buy parameters, follow recorded "
+        "positions, and check your trade history—all from Telegram.\n\n"
+        "🔎 *Token research*  ·  Look up live Solana market and pair details.\n"
+        "⚙️ *Buy settings*  ·  Set your amount, slippage, and TP/SL levels.\n"
+        "📈 *Position tracker*  ·  Refresh quotes and review estimated P/L.\n"
+        "🗂️ *Trade history*  ·  See your recorded wins, losses, and closes.\n\n"
+        "⚠️ *Trading transparency*\n"
+        "Buy and close actions currently update the bot's internal portfolio; "
+        "they do not submit token swaps on-chain. TP/SL checks can notify and "
+        "close the internal record, not sell tokens. P/L is an estimate based "
+        "on market quotes, not guaranteed proceeds.\n\n"
+        f"{account_status}\n"
+        f"{wallet_status}\n"
+        f"{setup_note}\n"
         "Choose an action below."
     )
 
