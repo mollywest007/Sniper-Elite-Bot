@@ -52,8 +52,10 @@ class MainMenuTests(IsolatedAsyncioTestCase):
     def test_dashboard_is_lively_but_discloses_internal_only_trading(self):
         dashboard = screen_welcome(1.25)
         self.assertIn("⚡ *Phase Snipe*", dashboard)
-        self.assertIn("🔎 *Token research*", dashboard)
-        self.assertIn("📈 *Position tracker*", dashboard)
+        self.assertIn("🔎 *Live token insights*", dashboard)
+        self.assertIn("🎛️ *Strategy controls*", dashboard)
+        self.assertIn("💼 *Wallet tools*", dashboard)
+        self.assertIn("🔔 *Wallet alerts*", dashboard)
         self.assertIn("do not submit token swaps on-chain", dashboard)
         self.assertIn("P/L is an estimate", dashboard)
 
