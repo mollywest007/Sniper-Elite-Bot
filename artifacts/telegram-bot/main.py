@@ -13,7 +13,6 @@ from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd
 from bot.handlers.callbacks import handle_callback
 from bot.handlers.messages import handle_message
 from bot.handlers.monitors import monitor_wallet, monitor_positions
-from bot.dispatch import serialize_user_updates
 from bot.logger import logger
 
 BOT_ABOUT_TEXT = (
@@ -73,29 +72,21 @@ def main() -> None:
     app = (
         Application.builder()
         .token(TELEGRAM_BOT_TOKEN)
-        .concurrent_updates(16)
         .post_init(post_init)
         .post_shutdown(post_shutdown)
         .build()
     )
 
-    app.add_handler(CommandHandler("start", serialize_user_updates(cmd_start)))
-    app.add_handler(CommandHandler("menu", serialize_user_updates(cmd_menu)))
-    app.add_handler(CommandHandler("wallet", serialize_user_updates(cmd_wallet)))
-    app.add_handler(CommandHandler("help", serialize_user_updates(cmd_help)))
-    app.add_handler(CommandHandler("set", serialize_user_updates(cmd_set)))
+    app.add_handler(CommandHandler("start",  cmd_start))
+    app.add_handler(CommandHandler("menu",   cmd_menu))
+    app.add_handler(CommandHandler("wallet", cmd_wallet))
+    app.add_handler(CommandHandler("help",   cmd_help))
+    app.add_handler(CommandHandler("set",    cmd_set))
+
+    app.add_handler(CallbackQueryHandler(handle_callback))
 
     app.add_handler(
-        CallbackQueryHandler(
-            serialize_user_updates(handle_callback, acknowledge_callback=True)
-        )
-    )
-
-    app.add_handler(
-        MessageHandler(
-            filters.TEXT & ~filters.COMMAND,
-            serialize_user_updates(handle_message),
-        )
+        MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
     )
     app.add_error_handler(on_error)
 
