@@ -901,6 +901,19 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     if data == "portfolio":
         return await _show_portfolio(query, user_id)
 
+    if data == "sell:menu":
+        return await _edit(
+            query,
+            "↗️ *Sell / Manage Positions*\n\n"
+            "Open Positions to review or close a tracked position. Closing "
+            "only updates the bot's internal portfolio; it does not submit "
+            "an on-chain sell transaction.",
+            kb(
+                [btn("View Positions", "portfolio")],
+                [btn("Main Menu", "menu:home")],
+            ),
+        )
+
     if data.startswith("portfolio:refresh:"):
         try:
             position_id = int(data.rsplit(":", 1)[1])
@@ -1142,7 +1155,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
         cts = await get_copy_trades(5, user_id)
         text = "👥 *Copy Trading*\n\n"
         if not cts:
-            text += "No copy targets yet.\n\nUse: `copy <wallet> [sol]`"
+            text += "No copy targets yet."
         else:
             for ct in cts:
                 dot = "Active" if ct["status"] == "active" else "Paused"
@@ -1150,13 +1163,22 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
                     f"{dot} {ct.get('target_alias') or 'Target'}  "
                     f"`{f_sol(ct['amount_sol'])} SOL`  {ct['trades_copied']} copied\n"
                 )
-        return await _edit(query, text, kb_back("sniper:panel", "◀ Sniper Panel"))
+        text += (
+            "\nCreating or starting copy trades isn't available in this bot yet."
+        )
+        return await _edit(
+            query,
+            text,
+            kb(
+                [btn("Sniper", "sniper:panel"), btn("Main Menu", "menu:home")],
+            ),
+        )
 
     if data == "limits:menu":
         orders = await get_limit_orders(5, user_id)
         text = "📌 *Limit Orders*\n\n"
         if not orders:
-            text += "No limit orders.\n\nUse: `limit <ca> tp:<pct> sl:<pct>`"
+            text += "No saved limit orders."
         else:
             for o in orders:
                 dot = "Active" if o["status"] == "active" else "Completed"
@@ -1166,7 +1188,30 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
                 if o.get("stop_loss_percent"):
                     line += f"  SL -{o['stop_loss_percent']}%"
                 text += line + "\n"
-        return await _edit(query, text, kb_back("sniper:panel", "◀ Sniper Panel"))
+        text += "\nCreating or editing limit orders isn't available here yet."
+        return await _edit(
+            query,
+            text,
+            kb(
+                [btn("Sniper", "sniper:panel"), btn("Main Menu", "menu:home")],
+            ),
+        )
+
+    if data.startswith("feature:unavailable:"):
+        feature_key = data.rsplit(":", 1)[1]
+        feature_names = {
+            "dca": "DCA Orders",
+            "tranches": "Tranches",
+            "rewards": "Rewards",
+            "watchlist": "Watchlist",
+        }
+        feature_name = feature_names.get(feature_key)
+        if feature_name:
+            return await _edit(
+                query,
+                f"*{feature_name}*\n\nThis feature isn't available in the bot yet.",
+                kb_back("menu:home", "Main Menu"),
+            )
 
     # ── Help ──────────────────────────────────────────────────────────────
     if data == "help:show":

@@ -45,32 +45,23 @@ def f_price(v) -> str:
 
 def screen_welcome(balance: float | None) -> str:
     wallet_status = (
-        f"Wallet Value   `{f_sol(balance)} SOL`"
+        f"Wallet Value  `{f_sol(balance)} SOL`"
         if balance is not None
-        else "Wallet Setup   _Not started_"
-    )
-    next_step = (
-        "Get started — tap *Wallet* below"
-        if balance is not None
-        else "Get started — tap *Start Your Wallet* below"
+        else "Wallet Setup  _Not started_"
     )
     return (
-        "*Main Menu*\n"
-        "_Hyperspeed Solana Sniper Bot_\n\n"
-        "*FEATURES*\n"
-        "AI-Powered Sniping\n"
-        "Copy Trading System\n"
-        "Real-Time Market Data\n"
-        "Advanced Risk Management\n\n"
+        "*Trading Menu*\n\n"
         f"{wallet_status}\n\n"
-        f"{next_step}"
+        "Choose an action below."
     )
 
 
 def screen_wallet_setup() -> str:
     return (
-        "💼 *Start Your Wallet*\n\n"
-        "Set up your wallet to get started."
+        "💼 *Wallet Setup*\n\n"
+        "External wallet imports aren't supported. Activate your account on "
+        "the bot's shared wallet instead.\n\n"
+        "_Never send a private key or recovery phrase._"
     )
 
 

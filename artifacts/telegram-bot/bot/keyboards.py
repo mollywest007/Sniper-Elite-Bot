@@ -11,19 +11,26 @@ def kb(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
 
 
 def kb_main(user_id: int | None = None) -> InlineKeyboardMarkup:
-    wallet_label = (
-        "💼 Wallet"
-        if (user_id is not None and user_id in wallet_generated)
-        else "💼 Start Your Wallet"
-    )
     wallet_target = "wallet:panel" if (user_id is not None and user_id in wallet_generated) else "wallet:show"
     rows = [
-        [btn(wallet_label, wallet_target),          btn("🔄 Refresh", "menu:refresh")],
-        [btn("🎯 AI Sniper", "sniper:panel"),       btn("👥 Copy Trade", "copy:menu")],
-        [btn("⚡ Buy / Sell", "sniper:paste_ca"),   btn("📊 Positions", "portfolio")],
-        [btn("🔔 Alerts", "alerts:menu"),           btn("⚙️ Settings", "settings:menu")],
-        [btn("🔐 Security", "security:menu"),       btn("❓ Help", "help:show")],
-        [btn("🔎 Search Token", "search:token"),    btn("📊 Trade History", "wins:show")],
+        [btn("Buy", "sniper:paste_ca"), btn("Sell", "sell:menu")],
+        [
+            btn("Positions", "portfolio"),
+            btn("Limit Orders", "limits:menu"),
+            btn("DCA Orders", "feature:unavailable:dca"),
+        ],
+        [btn("Copy Trade", "copy:menu"), btn("Sniper", "sniper:panel")],
+        [
+            btn("Tranches", "feature:unavailable:tranches"),
+            btn("Rewards", "feature:unavailable:rewards"),
+            btn("Watchlist", "feature:unavailable:watchlist"),
+        ],
+        [
+            btn("Withdraw", "withdraw:start"),
+            btn("Import Wallet", wallet_target),
+            btn("Settings", "settings:menu"),
+        ],
+        [btn("Help", "help:show"), btn("Refresh", "menu:refresh")],
     ]
     return InlineKeyboardMarkup(rows)
 
@@ -56,7 +63,7 @@ def kb_wallet() -> InlineKeyboardMarkup:
 
 def kb_wallet_setup() -> InlineKeyboardMarkup:
     return kb(
-        [btn("✅ Start Wallet", "wallet:setup:confirm")],
+        [btn("✅ Activate Account", "wallet:setup:confirm")],
         [btn("◀️ Back to Menu", "wallet:setup:cancel")],
     )
 
