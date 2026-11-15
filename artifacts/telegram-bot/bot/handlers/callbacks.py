@@ -469,18 +469,19 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
         getattr(update.effective_user, "id", "unknown"),
         query.data or "<empty>",
     )
-    try:
-        await query.answer()
-    except BadRequest as e:
-        error = str(e).lower()
-        if "query is too old" in error or "query id is invalid" in error:
-            logger.info(
-                "Ignoring expired Telegram callback: user=%s data=%s",
-                getattr(update.effective_user, "id", "unknown"),
-                query.data or "<empty>",
-            )
-            return
-        raise
+    if not getattr(ctx, "_phase_snipe_callback_acknowledged", False):
+        try:
+            await query.answer()
+        except BadRequest as e:
+            error = str(e).lower()
+            if "query is too old" in error or "query id is invalid" in error:
+                logger.info(
+                    "Ignoring expired Telegram callback: user=%s data=%s",
+                    getattr(update.effective_user, "id", "unknown"),
+                    query.data or "<empty>",
+                )
+                return
+            raise
 
     user = update.effective_user
     if not user:
