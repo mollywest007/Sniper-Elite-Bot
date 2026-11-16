@@ -35,7 +35,10 @@ class FakeMessage:
         )
         self.chat_id = 123
         self.message_id = 456
+        self.photo = None
         self.edit_text = AsyncMock()
+        self.edit_caption = AsyncMock()
+        self.edit_media = AsyncMock(return_value=self)
         self.delete = AsyncMock()
 
 
@@ -128,6 +131,24 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         ]
         self.assertEqual(sent_photos[0].filename, "phase-snipe-dashboard.jpg")
         self.assertEqual(sent_photos[1], "dashboard")
+
+    async def test_dashboard_home_reuses_photo_message_in_place(self):
+        message = FakeMessage()
+        message.photo = [SimpleNamespace(file_id="previous-dashboard")]
+        dashboard._DASHBOARD_FILE_ID = "dashboard"
+
+        sent = await dashboard.send_dashboard(
+            message,
+            self.user_id,
+            edit_existing=True,
+        )
+
+        self.assertIs(sent, message)
+        message.edit_media.assert_awaited_once()
+        media = message.edit_media.await_args.kwargs["media"]
+        self.assertEqual(media.media, "dashboard")
+        message.chat.send_photo.assert_not_awaited()
+        message.chat.send_message.assert_not_awaited()
 
     async def test_dashboard_network_error_uses_fast_text_fallback(self):
         message = FakeMessage()

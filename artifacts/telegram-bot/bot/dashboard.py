@@ -1,8 +1,7 @@
-import asyncio
 import time
 from pathlib import Path
 
-from telegram import InputFile
+from telegram import InputFile, InputMediaPhoto
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, NetworkError, TelegramError
 
@@ -62,13 +61,86 @@ async def _send_dashboard_document(message, caption: str, markup):
     return await message.chat.send_document(document=document, **options)
 
 
-async def send_dashboard(message, user_id: int, wallet_value: float | None = None):
+async def _send_text_dashboard(message, text: str, markup, edit_existing: bool):
+    if edit_existing:
+        try:
+            if getattr(message, "photo", None):
+                return await message.edit_caption(
+                    caption=text,
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=markup,
+                )
+            return await message.edit_text(
+                text,
+                parse_mode=ParseMode.MARKDOWN,
+                reply_markup=markup,
+            )
+        except BadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                return message
+            logger.debug("Could not update existing dashboard text: %s", exc)
+        except TelegramError as exc:
+            logger.debug("Could not update existing dashboard text: %s", exc)
+    return await message.chat.send_message(
+        text,
+        parse_mode=ParseMode.MARKDOWN,
+        reply_markup=markup,
+    )
+
+
+async def send_dashboard(
+    message,
+    user_id: int,
+    wallet_value: float | None = None,
+    *,
+    edit_existing: bool = False,
+):
     """Send the Telegram home screen as the supplied image with its menu."""
     global _DASHBOARD_FILE_ID
     global _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL
     text = screen_welcome(wallet_value)
     markup = kb_main(user_id)
     sent = None
+
+    if (
+        edit_existing
+        and getattr(message, "photo", None)
+        and _DASHBOARD_FILE_ID
+        and time.monotonic() >= _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL
+    ):
+        try:
+            sent = await message.edit_media(
+                media=InputMediaPhoto(
+                    media=_DASHBOARD_FILE_ID,
+                    caption=text,
+                    parse_mode=ParseMode.MARKDOWN,
+                ),
+                reply_markup=markup,
+            )
+            if isinstance(sent, bool):
+                sent = message
+            remember_active_screen(user_id, sent)
+            return sent
+        except BadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                remember_active_screen(user_id, message)
+                return message
+            _DASHBOARD_FILE_ID = None
+            logger.debug("Could not update the dashboard photo in place: %s", exc)
+        except NetworkError as exc:
+            _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = (
+                time.monotonic() + _DASHBOARD_MEDIA_COOLDOWN_SECONDS
+            )
+            logger.warning(
+                "Telegram media API failed while refreshing dashboard; using text menu: %s",
+                exc,
+            )
+            sent = await _send_text_dashboard(message, text, markup, edit_existing)
+            remember_active_screen(user_id, sent)
+            return sent
+        except TelegramError as exc:
+            logger.warning("Could not update dashboard photo in place: %s", exc)
+
     if time.monotonic() >= _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL:
         try:
             sent = await _send_dashboard_photo(message, text, markup)
@@ -111,10 +183,6 @@ async def send_dashboard(message, user_id: int, wallet_value: float | None = Non
         logger.info("Telegram media is in cooldown; sending the text menu without another upload")
 
     if sent is None:
-        sent = await message.chat.send_message(
-            text,
-            parse_mode=ParseMode.MARKDOWN,
-            reply_markup=markup,
-        )
+        sent = await _send_text_dashboard(message, text, markup, edit_existing)
     remember_active_screen(user_id, sent)
     return sent

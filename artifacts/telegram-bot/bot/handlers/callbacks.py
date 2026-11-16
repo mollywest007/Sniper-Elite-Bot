@@ -171,8 +171,14 @@ async def _replace_with_dashboard(query, user_id: int, wallet_value: float | Non
     message = query.message
     if not message:
         return None
-    sent = await send_dashboard(message, user_id, wallet_value)
-    asyncio.create_task(_delete_replaced_message(message))
+    sent = await send_dashboard(
+        message,
+        user_id,
+        wallet_value,
+        edit_existing=True,
+    )
+    if getattr(sent, "message_id", None) != getattr(message, "message_id", None):
+        asyncio.create_task(_delete_replaced_message(message))
     return sent
 
 
@@ -481,10 +487,10 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     )
     try:
         await query.answer(
-            connect_timeout=0.8,
-            read_timeout=1.0,
-            write_timeout=1.0,
-            pool_timeout=0.5,
+            connect_timeout=0.4,
+            read_timeout=0.5,
+            write_timeout=0.5,
+            pool_timeout=0.25,
         )
     except BadRequest as e:
         error = str(e).lower()
