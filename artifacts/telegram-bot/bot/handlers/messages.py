@@ -15,7 +15,8 @@ from ..access import (
     MINIMUM_WITHDRAWAL_USD,
     check_withdrawal_access,
 )
-from ..keyboards import kb_main, kb_back, kb_sniper, kb_sniper_edit, kb, btn
+from ..keyboards import kb_back, kb_sniper, kb_sniper_edit, kb, btn
+from ..dashboard import send_dashboard
 from ..screens import (
     screen_withdraw_confirm, screen_token_search, screen_sniper_panel,
     screen_sniper_edit, screen_minimum_balance,
@@ -452,9 +453,4 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
 
     # ── Unknown text ───────────────────────────────────────────────────────
     balance = await get_display_balance(user) if user_id in wallet_generated else None
-    from ..screens import screen_welcome
-    await message.reply_text(
-        screen_welcome(balance),
-        parse_mode=ParseMode.MARKDOWN,
-        reply_markup=kb_main(user_id),
-    )
+    await send_dashboard(message, user_id, balance)

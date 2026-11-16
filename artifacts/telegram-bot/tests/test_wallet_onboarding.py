@@ -13,7 +13,16 @@ from bot.state import pending_flows, sniper_configs, wallet_generated
 class FakeMessage:
     def __init__(self):
         self.reply_text = AsyncMock()
-        self.chat = SimpleNamespace(send_message=AsyncMock())
+        self.chat = SimpleNamespace(
+            send_message=AsyncMock(),
+            send_photo=AsyncMock(
+                return_value=SimpleNamespace(
+                    chat_id=123,
+                    message_id=457,
+                    photo=[SimpleNamespace(file_id="dashboard")],
+                )
+            ),
+        )
         self.chat_id = 123
         self.message_id = 456
         self.edit_text = AsyncMock()
@@ -56,10 +65,42 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         self.assertNotIn(self.user_id, wallet_generated)
         get_valuation.assert_not_awaited()
-        self.assertIn("Wallet Setup", message.reply_text.await_args.args[0])
-        button = message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        sent = message.chat.send_photo.await_args.kwargs
+        self.assertIn("Wallet Setup", sent["caption"])
+        button = sent["reply_markup"].inline_keyboard[0][0]
         self.assertEqual(button.text, "💼 Start Your Wallet")
         self.assertEqual(button.callback_data, "wallet:show")
+
+    async def test_main_menu_callback_sends_dashboard_image_and_buttons(self):
+        message = FakeMessage()
+        query = SimpleNamespace(
+            data="menu:home",
+            message=message,
+            from_user=SimpleNamespace(id=self.user_id),
+            answer=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=self.user_id),
+        )
+
+        with (
+            patch("bot.handlers.callbacks.is_rate_limited", return_value=False),
+            patch(
+                "bot.handlers.callbacks._touch_user_in_background",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await handle_callback(update, SimpleNamespace())
+            await asyncio.sleep(0)
+
+        sent = message.chat.send_photo.await_args.kwargs
+        self.assertIn("Main Menu", sent["caption"])
+        self.assertTrue(sent["photo"].name.endswith("dashboard.png"))
+        self.assertEqual(
+            sent["reply_markup"].inline_keyboard[0][0].callback_data,
+            "wallet:show",
+        )
 
     async def test_wallet_command_prompts_before_activation(self):
         message = FakeMessage()

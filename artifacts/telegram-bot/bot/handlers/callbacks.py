@@ -22,11 +22,12 @@ from ..access import (
     check_withdrawal_access,
 )
 from ..keyboards import (
-    kb_main, kb_back, kb_sniper, kb_wallet, kb_wallet_setup, kb_deposit, kb_sniper_edit,
+    kb_back, kb_sniper, kb_wallet, kb_wallet_setup, kb_deposit, kb_sniper_edit,
     kb_alerts, btn, kb,
 )
+from ..dashboard import send_dashboard
 from ..screens import (
-    screen_welcome, screen_wallet, screen_wallet_setup, screen_deposit,
+    screen_wallet, screen_wallet_setup, screen_deposit,
     screen_sniper_panel, screen_sniper_edit,
     screen_withdraw_confirm, screen_trade_history, screen_minimum_balance,
     screen_snipe_minimum_balance, screen_withdrawal_snipe_requirement,
@@ -163,7 +164,16 @@ async def _show_main_menu(query, user_id: int) -> None:
     if user_id in wallet_generated:
         valuation = await get_wallet_valuation(user_id)
         wallet_value = valuation["total_value"]
-    return await _edit(query, screen_welcome(wallet_value), kb_main(user_id))
+    return await _replace_with_dashboard(query, user_id, wallet_value)
+
+
+async def _replace_with_dashboard(query, user_id: int, wallet_value: float | None):
+    message = query.message
+    if not message:
+        return None
+    sent = await send_dashboard(message, user_id, wallet_value)
+    asyncio.create_task(_delete_replaced_message(message))
+    return sent
 
 
 async def _show_portfolio(query, user_id: int):
@@ -633,8 +643,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     if data == "withdraw:cancel":
         pending_flows.pop(user_id, None)
         balance = await get_display_balance(user)
-        from ..screens import screen_welcome
-        return await _edit(query, screen_welcome(balance), kb_main(user_id))
+        return await _replace_with_dashboard(query, user_id, balance)
 
     if data == "withdraw:confirm" or data.startswith("withdraw:confirm:"):
         if data == "withdraw:confirm":

@@ -3,8 +3,9 @@ from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
 from ..database import get_wallet_valuation, get_or_create_settings, update_settings, touch_bot_user
-from ..keyboards import kb_main, kb_back, kb_wallet, kb_wallet_setup
-from ..screens import screen_welcome, screen_wallet, screen_wallet_setup
+from ..dashboard import send_dashboard
+from ..keyboards import kb_back, kb_wallet, kb_wallet_setup
+from ..screens import screen_wallet, screen_wallet_setup
 from ..state import (
     registered_users, wallet_generated, is_rate_limited, remember_active_screen,
 )
@@ -26,14 +27,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if user.id in wallet_generated:
         valuation = await get_wallet_valuation(user.id)
         wallet_value = valuation["total_value"]
-    text = screen_welcome(wallet_value)
-    await _reply(
-        update,
-        user.id,
-        text,
-        parse_mode=ParseMode.MARKDOWN,
-        reply_markup=kb_main(user.id),
-    )
+    await send_dashboard(update.message, user.id, wallet_value)
     logger.info("User %s started bot", user.id)
 
 
@@ -49,13 +43,7 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if user.id in wallet_generated:
         valuation = await get_wallet_valuation(user.id)
         wallet_value = valuation["total_value"]
-    await _reply(
-        update,
-        user.id,
-        screen_welcome(wallet_value),
-        parse_mode=ParseMode.MARKDOWN,
-        reply_markup=kb_main(user.id),
-    )
+    await send_dashboard(update.message, user.id, wallet_value)
 
 
 async def cmd_wallet(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
