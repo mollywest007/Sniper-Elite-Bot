@@ -16,6 +16,7 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
             set_my_description=AsyncMock(return_value=True),
             set_my_commands=AsyncMock(return_value=True),
         )
+        app = SimpleNamespace(bot=bot, bot_data={})
 
         with (
             patch("main.init_pool", new_callable=AsyncMock),
@@ -26,7 +27,8 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
                 return_value=set(),
             ),
         ):
-            await post_init(SimpleNamespace(bot=bot))
+            await post_init(app)
+            await app.bot_data["metadata_sync_task"]
 
         bot.set_my_short_description.assert_awaited_once_with(
             "Best way to trade on Solana. Copy trade any wallet & trade faster + easier "

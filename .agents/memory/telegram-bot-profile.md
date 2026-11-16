@@ -13,4 +13,4 @@ Do not clear or replace either during startup.
 
 **Why:** The user updated the exact profile wording after the previous startup constants kept restoring the old description.
 
-**How to apply:** Set `set_my_short_description` to the About text and `set_my_description` to the long description whenever bot profile metadata is updated.
+**How to apply:** Set `set_my_short_description` to the About text and `set_my_description` to the long description whenever bot profile metadata is updated. Run metadata updates in the background so a slow Telegram configuration call does not delay polling.

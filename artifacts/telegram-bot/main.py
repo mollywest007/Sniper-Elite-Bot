@@ -1,5 +1,7 @@
 import asyncio
+import time
 from telegram import BotCommand, Update
+from telegram.error import NetworkError
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -38,36 +40,50 @@ async def on_error(update: object, context) -> None:
     )
 
 
+async def _sync_bot_metadata(bot) -> None:
+    updates = (
+        ("short description", bot.set_my_short_description(BOT_SHORT_DESCRIPTION)),
+        ("profile description", bot.set_my_description(BOT_PROFILE_DESCRIPTION)),
+        (
+            "command list",
+            bot.set_my_commands([
+                BotCommand("start", "Open the sniper menu"),
+                BotCommand("menu", "Return to the main menu"),
+                BotCommand("wallet", "View and manage your wallet"),
+                BotCommand("set", "Configure buy amount, slippage or fee"),
+                BotCommand("help", "Show help and support info"),
+            ]),
+        ),
+    )
+    results = await asyncio.gather(
+        *(request for _, request in updates),
+        return_exceptions=True,
+    )
+    for (label, _), result in zip(updates, results):
+        if isinstance(result, Exception):
+            logger.warning("Could not set Telegram %s: %s", label, result)
+        else:
+            logger.info("Telegram %s updated", label)
+
+
 async def post_init(app: Application) -> None:
     from bot.state import wallet_generated
     await init_pool()
     await seed()
     persisted = await load_wallet_generated_users()
     wallet_generated.update(persisted)
-    try:
-        await app.bot.set_my_short_description(BOT_SHORT_DESCRIPTION)
-        logger.info("Telegram short description updated")
-    except Exception as e:
-        logger.warning("Could not set short description: %s", e)
-    try:
-        await app.bot.set_my_description(BOT_PROFILE_DESCRIPTION)
-        logger.info("Telegram profile description updated")
-    except Exception as e:
-        logger.warning("Could not set bot description: %s", e)
-    try:
-        await app.bot.set_my_commands([
-            BotCommand("start", "Open the sniper menu"),
-            BotCommand("menu", "Return to the main menu"),
-            BotCommand("wallet", "View and manage your wallet"),
-            BotCommand("set", "Configure buy amount, slippage or fee"),
-            BotCommand("help", "Show help and support info"),
-        ])
-    except Exception as e:
-        logger.warning("Could not set command list: %s", e)
+    app.bot_data["metadata_sync_task"] = asyncio.create_task(
+        _sync_bot_metadata(app.bot),
+        name="telegram-metadata-sync",
+    )
     logger.info("Bot initialized — polling started (%d wallet(s) already generated)", len(persisted))
 
 
 async def post_shutdown(app: Application) -> None:
+    metadata_task = app.bot_data.pop("metadata_sync_task", None)
+    if metadata_task and not metadata_task.done():
+        metadata_task.cancel()
+        await asyncio.gather(metadata_task, return_exceptions=True)
     await close_pool()
     from bot.market import close_http_client as close_market_client
     from bot.solana import close_http_client as close_solana_client
@@ -76,7 +92,7 @@ async def post_shutdown(app: Application) -> None:
     logger.info("Bot shut down")
 
 
-def main() -> None:
+def build_application() -> Application:
     app = (
         Application.builder()
         .token(TELEGRAM_BOT_TOKEN)
@@ -103,12 +119,29 @@ def main() -> None:
     jq.run_repeating(monitor_wallet, interval=15, first=15)
     jq.run_repeating(monitor_positions, interval=15, first=15)
 
-    logger.info("Starting Phase Snipe bot...")
-    app.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=False,
-    )
+    return app
 
+
+def main() -> None:
+    retry_delay = 2
+    while True:
+        app = build_application()
+        try:
+            logger.info("Starting Phase Snipe bot...")
+            app.run_polling(
+                allowed_updates=Update.ALL_TYPES,
+                drop_pending_updates=False,
+                bootstrap_retries=-1,
+            )
+            return
+        except NetworkError as exc:
+            logger.warning(
+                "Telegram API connection failed; retrying bot startup in %ss: %s",
+                retry_delay,
+                exc,
+            )
+            time.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 30)
 
 if __name__ == "__main__":
     main()
