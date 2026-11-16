@@ -13,12 +13,18 @@ from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd
 from bot.handlers.callbacks import handle_callback
 from bot.handlers.messages import handle_message
 from bot.handlers.monitors import monitor_wallet, monitor_positions
+from bot.update_processor import PerUserUpdateProcessor
 from bot.logger import logger
 
-BOT_ABOUT_TEXT = (
-    "The Fastest and Most Advanced On-Chain Trading Bot built to put you in full control."
+BOT_SHORT_DESCRIPTION = (
+    "Best way to trade on Solana. Copy trade any wallet & trade faster + easier "
+    "than anyone else!"
 )
-BOT_PROFILE_DESCRIPTION = "Your Ultimate Onchain Trading Experience"
+BOT_PROFILE_DESCRIPTION = (
+    "The best onchain tools. Your edge in\n"
+    "the arena. Buy, sell and snipe instantly. Exclusive realtime data and\n"
+    "automation"
+)
 
 
 async def on_error(update: object, context) -> None:
@@ -39,11 +45,13 @@ async def post_init(app: Application) -> None:
     persisted = await load_wallet_generated_users()
     wallet_generated.update(persisted)
     try:
-        await app.bot.set_my_short_description(BOT_ABOUT_TEXT)
+        await app.bot.set_my_short_description(BOT_SHORT_DESCRIPTION)
+        logger.info("Telegram short description updated")
     except Exception as e:
         logger.warning("Could not set short description: %s", e)
     try:
         await app.bot.set_my_description(BOT_PROFILE_DESCRIPTION)
+        logger.info("Telegram profile description updated")
     except Exception as e:
         logger.warning("Could not set bot description: %s", e)
     try:
@@ -72,6 +80,7 @@ def main() -> None:
     app = (
         Application.builder()
         .token(TELEGRAM_BOT_TOKEN)
+        .concurrent_updates(PerUserUpdateProcessor(max_concurrent_updates=16))
         .post_init(post_init)
         .post_shutdown(post_shutdown)
         .build()

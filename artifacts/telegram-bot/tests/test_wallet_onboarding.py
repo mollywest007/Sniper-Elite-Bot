@@ -8,6 +8,7 @@ from bot.handlers.commands import cmd_start, cmd_wallet
 from bot.handlers.messages import handle_message
 from bot.keyboards import kb_main
 from bot.state import pending_flows, sniper_configs, wallet_generated
+from bot import dashboard
 
 
 class FakeMessage:
@@ -31,6 +32,7 @@ class FakeMessage:
 
 class WalletOnboardingTests(IsolatedAsyncioTestCase):
     def setUp(self):
+        dashboard._DASHBOARD_FILE_ID = None
         self.user_id = 912345
         self.previous_wallet_state = set(wallet_generated)
         wallet_generated.clear()
@@ -66,6 +68,7 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         self.assertNotIn(self.user_id, wallet_generated)
         get_valuation.assert_not_awaited()
         sent = message.chat.send_photo.await_args.kwargs
+        self.assertTrue(sent["photo"].name.endswith("dashboard.jpg"))
         self.assertIn("Wallet Setup", sent["caption"])
         button = sent["reply_markup"].inline_keyboard[0][0]
         self.assertEqual(button.text, "💼 Start Your Wallet")
@@ -96,11 +99,24 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         sent = message.chat.send_photo.await_args.kwargs
         self.assertIn("Main Menu", sent["caption"])
-        self.assertTrue(sent["photo"].name.endswith("dashboard.png"))
+        self.assertTrue(sent["photo"].name.endswith("dashboard.jpg"))
         self.assertEqual(
             sent["reply_markup"].inline_keyboard[0][0].callback_data,
             "wallet:show",
         )
+
+    async def test_dashboard_reuses_telegram_file_id(self):
+        message = FakeMessage()
+
+        await dashboard.send_dashboard(message, self.user_id)
+        await dashboard.send_dashboard(message, self.user_id)
+
+        sent_photos = [
+            call.kwargs["photo"]
+            for call in message.chat.send_photo.await_args_list
+        ]
+        self.assertTrue(sent_photos[0].name.endswith("dashboard.jpg"))
+        self.assertEqual(sent_photos[1], "dashboard")
 
     async def test_wallet_command_prompts_before_activation(self):
         message = FakeMessage()

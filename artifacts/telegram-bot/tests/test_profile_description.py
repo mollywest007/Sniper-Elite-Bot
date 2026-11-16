@@ -1,0 +1,50 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from main import (
+    BOT_PROFILE_DESCRIPTION,
+    BOT_SHORT_DESCRIPTION,
+    post_init,
+)
+
+
+class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_startup_sets_the_requested_description_fields(self):
+        bot = SimpleNamespace(
+            set_my_short_description=AsyncMock(return_value=True),
+            set_my_description=AsyncMock(return_value=True),
+            set_my_commands=AsyncMock(return_value=True),
+        )
+
+        with (
+            patch("main.init_pool", new_callable=AsyncMock),
+            patch("main.seed", new_callable=AsyncMock),
+            patch(
+                "main.load_wallet_generated_users",
+                new_callable=AsyncMock,
+                return_value=set(),
+            ),
+        ):
+            await post_init(SimpleNamespace(bot=bot))
+
+        bot.set_my_short_description.assert_awaited_once_with(
+            "Best way to trade on Solana. Copy trade any wallet & trade faster + easier "
+            "than anyone else!"
+        )
+        bot.set_my_description.assert_awaited_once_with(
+            "The best onchain tools. Your edge in\n"
+            "the arena. Buy, sell and snipe instantly. Exclusive realtime data and\n"
+            "automation"
+        )
+        self.assertEqual(
+            BOT_SHORT_DESCRIPTION,
+            "Best way to trade on Solana. Copy trade any wallet & trade faster + easier "
+            "than anyone else!",
+        )
+        self.assertEqual(
+            BOT_PROFILE_DESCRIPTION,
+            "The best onchain tools. Your edge in\n"
+            "the arena. Buy, sell and snipe instantly. Exclusive realtime data and\n"
+            "automation",
+        )
