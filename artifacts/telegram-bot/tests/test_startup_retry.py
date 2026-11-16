@@ -1,4 +1,6 @@
+import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from telegram import Update
@@ -11,8 +13,10 @@ class FakeApplication:
     def __init__(self, error=None):
         self.error = error
         self.run_polling_calls = []
+        self.loop = None
 
     def run_polling(self, **kwargs):
+        self.loop = asyncio.get_event_loop()
         self.run_polling_calls.append(kwargs)
         if self.error:
             raise self.error
@@ -35,8 +39,26 @@ class StartupRetryTests(unittest.TestCase):
         sleep.assert_has_calls([call(2)])
         self.assertEqual(len(failed_app.run_polling_calls), 1)
         self.assertEqual(len(recovered_app.run_polling_calls), 1)
+        self.assertIsNot(failed_app.loop, recovered_app.loop)
+        self.assertTrue(failed_app.loop.is_closed())
         self.assertEqual(
             recovered_app.run_polling_calls[0]["allowed_updates"],
             Update.ALL_TYPES,
         )
         self.assertFalse(recovered_app.run_polling_calls[0]["drop_pending_updates"])
+
+
+class NetworkErrorLoggingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_polling_network_errors_are_rate_limited_without_tracebacks(self):
+        error = NetworkError("Bad Gateway")
+        with (
+            patch.object(main, "_last_network_error_log_at", 0.0),
+            patch.object(main.time, "monotonic", return_value=1000.0),
+            patch.object(main.logger, "warning") as warning,
+            patch.object(main.logger, "error") as error_log,
+        ):
+            await main.on_error(None, SimpleNamespace(error=error))
+            await main.on_error(None, SimpleNamespace(error=error))
+
+        warning.assert_called_once()
+        error_log.assert_not_called()

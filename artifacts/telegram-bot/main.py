@@ -28,11 +28,26 @@ BOT_PROFILE_DESCRIPTION = (
     "the arena. Buy, sell and snipe instantly. Exclusive realtime data and\n"
     "automation"
 )
+_NETWORK_ERROR_LOG_INTERVAL_SECONDS = 300
+_last_network_error_log_at = 0.0
+
+
+def _report_network_issue(message: str, error: Exception) -> None:
+    """Log a transient Telegram outage occasionally while retries continue."""
+    global _last_network_error_log_at
+    now = time.monotonic()
+    if now - _last_network_error_log_at < _NETWORK_ERROR_LOG_INTERVAL_SECONDS:
+        return
+    _last_network_error_log_at = now
+    logger.warning("%s: %s; the bot will keep retrying", message, error)
 
 
 async def on_error(update: object, context) -> None:
     """Keep polling alive and make handler failures visible in workflow logs."""
     error = context.error
+    if isinstance(error, NetworkError):
+        _report_network_issue("Telegram polling is temporarily unavailable", error)
+        return
     logger.error(
         "Unhandled Telegram update error for %s: %s",
         type(update).__name__,
@@ -68,6 +83,8 @@ async def _sync_bot_metadata(bot) -> None:
 
 
 async def post_init(app: Application) -> None:
+    global _last_network_error_log_at
+    _last_network_error_log_at = 0.0
     from bot.state import wallet_generated
     await init_pool()
     await seed()
@@ -90,7 +107,7 @@ async def post_shutdown(app: Application) -> None:
     from bot.solana import close_http_client as close_solana_client
     await close_market_client()
     await close_solana_client()
-    logger.info("Bot shut down")
+    logger.debug("Bot shut down")
 
 
 def build_application() -> Application:
@@ -100,9 +117,9 @@ def build_application() -> Application:
         .request(
             HTTPXRequest(
                 connection_pool_size=32,
-                connect_timeout=2.0,
-                read_timeout=3.0,
-                write_timeout=3.0,
+                connect_timeout=5.0,
+                read_timeout=10.0,
+                write_timeout=5.0,
                 pool_timeout=1.0,
                 media_write_timeout=5.0,
             )
@@ -144,11 +161,18 @@ def build_application() -> Application:
 
 def main() -> None:
     retry_delay = 2
+    startup_attempt = 0
     while True:
         started_at = time.monotonic()
+        startup_attempt += 1
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
         try:
             app = build_application()
-            logger.info("Starting Phase Snipe bot...")
+            if startup_attempt == 1:
+                logger.info("Starting Phase Snipe bot...")
+            else:
+                logger.debug("Retrying Phase Snipe bot startup")
             app.run_polling(
                 allowed_updates=Update.ALL_TYPES,
                 drop_pending_updates=False,
@@ -158,9 +182,8 @@ def main() -> None:
             return
         except NetworkError as exc:
             delay = 2 if time.monotonic() - started_at >= 60 else retry_delay
-            logger.warning(
-                "Telegram API connection failed; retrying bot startup in %ss: %s",
-                delay,
+            _report_network_issue(
+                f"Telegram API unavailable; next startup retry in {delay}s",
                 exc,
             )
         except Exception:
@@ -169,6 +192,10 @@ def main() -> None:
                 "Bot runtime failed; restarting in %ss",
                 delay,
             )
+        finally:
+            if not loop.is_closed():
+                loop.close()
+            asyncio.set_event_loop(None)
 
         time.sleep(delay)
         retry_delay = min(delay * 2, 30)
