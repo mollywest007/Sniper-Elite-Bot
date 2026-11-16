@@ -86,8 +86,10 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
 
         message.delete.assert_awaited_once()
         bot.send_message.assert_awaited_once()
-        bot.edit_message_text.assert_not_awaited()
-        call = bot.send_message.await_args
+        bot.edit_message_text.assert_awaited_once()
+        loading_call = bot.send_message.await_args
+        self.assertIn("Checking live Solana market data", loading_call.kwargs["text"])
+        call = bot.edit_message_text.await_args
         self.assertEqual(call.kwargs["chat_id"], message.chat_id)
         self.assertIn("Token Information — TEST", call.kwargs["text"])
         markup = call.kwargs["reply_markup"]
@@ -122,11 +124,15 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             )
 
         message.delete.assert_awaited_once()
-        bot.edit_message_text.assert_awaited_once()
+        self.assertEqual(bot.edit_message_text.await_count, 2)
         bot.send_message.assert_not_awaited()
         self.assertEqual(
-            bot.edit_message_text.await_args.kwargs["message_id"],
+            bot.edit_message_text.await_args_list[-1].kwargs["message_id"],
             321,
+        )
+        self.assertIn(
+            "Token Information — TEST",
+            bot.edit_message_text.await_args_list[-1].kwargs["text"],
         )
 
     async def test_pasting_ca_shows_panel_even_when_auto_sniping_is_active(self):

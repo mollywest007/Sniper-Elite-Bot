@@ -55,9 +55,10 @@ class PerUserUpdateProcessor(BaseUpdateProcessor):
                     self._user_locks.pop(user_id, None)
         finally:
             elapsed = time.monotonic() - started
-            if elapsed >= 1.5:
+            if elapsed >= 0.8:
                 logger.warning(
-                    "Telegram update took %.2fs (type=%s)",
+                    "Telegram update took %.2fs (type=%s, user=%s)",
                     elapsed,
                     type(update).__name__,
+                    user_id if isinstance(user_id, int) else "unknown",
                 )

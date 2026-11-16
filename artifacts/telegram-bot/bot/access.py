@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 
 from .database import get_user_balance
@@ -28,8 +29,10 @@ async def _check_minimum_balance(
     *,
     strictly_greater: bool = False,
 ) -> WalletAccess:
-    balance_sol = await get_user_balance(user_id)
-    sol_usd = await fetch_sol_usd_price()
+    balance_sol, sol_usd = await asyncio.gather(
+        get_user_balance(user_id),
+        fetch_sol_usd_price(),
+    )
     balance_usd = balance_sol * sol_usd if sol_usd is not None else None
     allowed = (
         balance_usd is not None

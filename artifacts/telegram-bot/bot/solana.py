@@ -83,9 +83,13 @@ async def fetch_deposit(
         ],
     }
     short_signature = f"{signature[:8]}...{signature[-8:]}"
-    for attempt in range(3):
+    for attempt in range(2):
         try:
-            resp = await _http_client().post(SOLANA_RPC, json=payload)
+            resp = await _http_client().post(
+                SOLANA_RPC,
+                json=payload,
+                timeout=httpx.Timeout(2.5, connect=1.0),
+            )
             if resp.status_code != 200:
                 logger.warning(
                     "Deposit lookup returned HTTP %s for %s",
@@ -168,8 +172,8 @@ async def fetch_deposit(
                 short_signature,
                 exc,
             )
-        if attempt < 2:
-            await asyncio.sleep(1)
+        if attempt < 1:
+            await asyncio.sleep(0.35)
     return None
 
 

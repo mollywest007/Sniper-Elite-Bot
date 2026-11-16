@@ -91,6 +91,14 @@ async def _show_token_buy_panel(
     user_id: int,
     contract_address: str,
 ) -> None:
+    await _show_current_buy_panel(
+        ctx,
+        message,
+        user_id,
+        "🔎 *Checking live Solana market data…*\n\n"
+        "This lookup does not place a trade.",
+        kb([btn("◀️ Sniper Panel", "sniper:panel")]),
+    )
     await _delete_user_input(message)
 
     from ..market import fetch_token_market
@@ -184,9 +192,12 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
             return
         from ..config import BOT_WALLET_ADDRESS
         from ..solana import fetch_deposit
+        status_message = await message.reply_text(
+            "🔎 Checking that the transaction is confirmed on Solana…"
+        )
         amount = await fetch_deposit(tx_hash, BOT_WALLET_ADDRESS)
         if amount is None:
-            await message.reply_text(
+            await status_message.edit_text(
                 "Deposit not verified.\n\n"
                 "Make sure the transaction is confirmed and sends SOL to the "
                 "shared deposit address. You can send the hash again after it "
@@ -199,7 +210,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
             balance = await credit_user_deposit(user_id, amount, tx_hash)
         except DepositAlreadyCreditedError:
             pending_flows.pop(user_id, None)
-            await message.reply_text(
+            await status_message.edit_text(
                 "This transaction hash has already been used to credit an account.",
                 parse_mode=ParseMode.MARKDOWN,
             )
@@ -208,13 +219,13 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
             logger.warning(
                 "Could not credit deposit %s for user %s: %s", raw, user_id, exc
             )
-            await message.reply_text(
+            await status_message.edit_text(
                 "This deposit was already credited or could not be recorded.",
                 parse_mode=ParseMode.MARKDOWN,
             )
             return
         pending_flows.pop(user_id, None)
-        await message.reply_text(
+        await status_message.edit_text(
                 f"✅ *Deposit Credited*\n\n"
                 f"💰 Amount   `{f_sol(amount)} SOL`\n"
                 f"💼 Balance  `{f_sol(balance)} SOL`\n"
