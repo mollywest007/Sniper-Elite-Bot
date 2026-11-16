@@ -1,3 +1,4 @@
+import asyncio
 import re
 from urllib.parse import urlparse
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
@@ -25,7 +26,7 @@ from ..screens import (
 )
 from ..state import (
     registered_users, pending_flows,
-    is_rate_limited, get_sniper_config, tracked_wallet_address,
+    active_photo_screens, is_rate_limited, get_sniper_config, tracked_wallet_address,
     alert_subscribers, wallet_generated, active_screen_messages,
     remember_active_screen,
 )
@@ -47,6 +48,18 @@ async def _delete_user_input(message) -> None:
         await message.delete()
     except TelegramError as exc:
         logger.debug("Could not delete user input message: %s", exc)
+
+
+async def _delete_active_screen(ctx, panel: dict | None) -> None:
+    if not panel:
+        return
+    try:
+        await ctx.bot.delete_message(
+            chat_id=panel["chat_id"],
+            message_id=panel["message_id"],
+        )
+    except TelegramError as exc:
+        logger.debug("Could not close the previous Telegram screen: %s", exc)
 
 
 async def _show_current_buy_panel(
@@ -91,15 +104,22 @@ async def _show_token_buy_panel(
     user_id: int,
     contract_address: str,
 ) -> None:
+    previous_panel = None
+    if user_id in active_photo_screens:
+        previous_panel = active_screen_messages.pop(user_id, None)
+        active_photo_screens.discard(user_id)
     await _show_current_buy_panel(
         ctx,
         message,
         user_id,
         "🔎 *Checking live Solana market data…*\n\n"
         "This lookup does not place a trade.",
-        kb([btn("◀️ Sniper Panel", "sniper:panel")]),
+        kb([btn("◀️ Dashboard", "menu:home")]),
     )
-    await _delete_user_input(message)
+    await asyncio.gather(
+        _delete_active_screen(ctx, previous_panel),
+        _delete_user_input(message),
+    )
 
     from ..market import fetch_token_market
     market = await fetch_token_market(contract_address)
@@ -112,7 +132,7 @@ async def _show_token_buy_panel(
             "Check the address and try again.",
             kb(
                 [btn("Search Again", "search:token")],
-                [btn("◀️ Sniper Panel", "sniper:panel")],
+                [btn("◀️ Dashboard", "menu:home")],
             ),
         )
         return
@@ -127,7 +147,7 @@ async def _show_token_buy_panel(
         kb(
             [btn(f"Buy Now ({f_sol(buy_amount)} SOL)", f"sniper:buy:{contract_address}")],
             [btn("Search Another Token", "search:token")],
-            [btn("◀️ Sniper Panel", "sniper:panel")],
+            [btn("◀️ Dashboard", "menu:home")],
         ),
     )
 

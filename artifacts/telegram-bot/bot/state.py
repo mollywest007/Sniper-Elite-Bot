@@ -9,6 +9,7 @@ snipe_mode_active: set[int] = set()
 sniper_configs: dict[int, dict[str, Any]] = {}
 pending_flows: dict[int, dict[str, Any]] = {}
 active_screen_messages: dict[int, dict[str, int]] = {}
+active_photo_screens: set[int] = set()
 cooldowns: dict[int, float] = {}
 
 
@@ -20,6 +21,10 @@ def remember_active_screen(user_id: int, message: Any) -> None:
             "chat_id": chat_id,
             "message_id": message_id,
         }
+        if getattr(message, "photo", None):
+            active_photo_screens.add(user_id)
+        else:
+            active_photo_screens.discard(user_id)
 
 # wallet address each user wants to track for alerts (set via bot message)
 tracked_wallet_address: dict[int, str] = {}

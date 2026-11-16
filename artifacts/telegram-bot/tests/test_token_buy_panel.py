@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock, patch
 from bot.handlers.callbacks import _edit as edit_callback_screen
 from bot.handlers.callbacks import _execute_buy as execute_buy
 from bot.handlers.messages import _show_token_buy_panel, handle_message
-from bot.state import active_screen_messages, pending_flows, snipe_mode_active
+from bot.state import (
+    active_photo_screens,
+    active_screen_messages,
+    pending_flows,
+    snipe_mode_active,
+)
 from bot.keyboards import kb_back
 
 
@@ -49,14 +54,19 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
     def setUp(self):
         self.user_id = 654321
         self.previous_panel = active_screen_messages.pop(self.user_id, None)
+        self.was_photo_screen = self.user_id in active_photo_screens
+        active_photo_screens.discard(self.user_id)
         self.previous_flow = pending_flows.pop(self.user_id, None)
         self.was_snipe_mode_active = self.user_id in snipe_mode_active
         snipe_mode_active.discard(self.user_id)
 
     def tearDown(self):
         active_screen_messages.pop(self.user_id, None)
+        active_photo_screens.discard(self.user_id)
         if self.previous_panel is not None:
             active_screen_messages[self.user_id] = self.previous_panel
+        if self.was_photo_screen:
+            active_photo_screens.add(self.user_id)
         pending_flows.pop(self.user_id, None)
         if self.previous_flow is not None:
             pending_flows[self.user_id] = self.previous_flow
@@ -98,6 +108,10 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             f"sniper:buy:{CONTRACT_ADDRESS}",
         )
         self.assertEqual(
+            markup.inline_keyboard[-1][0].callback_data,
+            "menu:home",
+        )
+        self.assertEqual(
             active_screen_messages[self.user_id],
             {"chat_id": message.chat_id, "message_id": 789},
         )
@@ -133,6 +147,43 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
         self.assertIn(
             "Token Information — TEST",
             bot.edit_message_text.await_args_list[-1].kwargs["text"],
+        )
+
+    async def test_ca_replaces_dashboard_photo_and_back_returns_home(self):
+        message = FakeMessage()
+        active_screen_messages[self.user_id] = {
+            "chat_id": message.chat_id,
+            "message_id": 321,
+        }
+        active_photo_screens.add(self.user_id)
+        bot = SimpleNamespace(
+            send_message=AsyncMock(
+                return_value=SimpleNamespace(chat_id=456, message_id=789)
+            ),
+            edit_message_text=AsyncMock(),
+            delete_message=AsyncMock(),
+        )
+
+        with patch(
+            "bot.market.fetch_token_market",
+            new_callable=AsyncMock,
+            return_value=market_data(),
+        ):
+            await _show_token_buy_panel(
+                SimpleNamespace(bot=bot),
+                message,
+                self.user_id,
+                CONTRACT_ADDRESS,
+            )
+
+        bot.delete_message.assert_awaited_once_with(
+            chat_id=message.chat_id,
+            message_id=321,
+        )
+        markup = bot.edit_message_text.await_args.kwargs["reply_markup"]
+        self.assertEqual(
+            markup.inline_keyboard[-1][0].callback_data,
+            "menu:home",
         )
 
     async def test_pasting_ca_shows_panel_even_when_auto_sniping_is_active(self):
