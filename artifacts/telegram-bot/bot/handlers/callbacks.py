@@ -5,7 +5,7 @@ from decimal import Decimal
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError
 
 from ..database import (
     credit_user_deposit, get_display_balance, get_user_balance, touch_bot_user,
@@ -480,7 +480,12 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
         query.data or "<empty>",
     )
     try:
-        await query.answer()
+        await query.answer(
+            connect_timeout=0.8,
+            read_timeout=1.0,
+            write_timeout=1.0,
+            pool_timeout=0.5,
+        )
     except BadRequest as e:
         error = str(e).lower()
         if "query is too old" in error or "query id is invalid" in error:
@@ -491,6 +496,13 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             )
             return
         raise
+    except NetworkError as e:
+        logger.warning(
+            "Could not acknowledge callback; continuing action: user=%s data=%s error=%s",
+            getattr(update.effective_user, "id", "unknown"),
+            query.data or "<empty>",
+            e,
+        )
 
     user = update.effective_user
     if not user:

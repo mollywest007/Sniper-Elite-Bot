@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from telegram.error import NetworkError
+from telegram.error import BadRequest, NetworkError
 
 from bot.handlers.callbacks import handle_callback
 from bot.handlers.commands import cmd_start, cmd_wallet
@@ -43,7 +43,7 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
     def setUp(self):
         dashboard._DASHBOARD_FILE_ID = None
         dashboard._DASHBOARD_DOCUMENT_FILE_ID = None
-        dashboard._DASHBOARD_PHOTO_UNAVAILABLE = False
+        dashboard._DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = 0.0
         self.user_id = 912345
         self.previous_wallet_state = set(wallet_generated)
         wallet_generated.clear()
@@ -79,7 +79,7 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         self.assertNotIn(self.user_id, wallet_generated)
         get_valuation.assert_not_awaited()
         sent = message.chat.send_photo.await_args.kwargs
-        self.assertTrue(sent["photo"].name.endswith("dashboard.jpg"))
+        self.assertEqual(sent["photo"].filename, "phase-snipe-dashboard.jpg")
         self.assertIn("Wallet Setup", sent["caption"])
         button = sent["reply_markup"].inline_keyboard[0][0]
         self.assertEqual(button.text, "💼 Start Your Wallet")
@@ -110,7 +110,7 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         sent = message.chat.send_photo.await_args.kwargs
         self.assertIn("Main Menu", sent["caption"])
-        self.assertTrue(sent["photo"].name.endswith("dashboard.jpg"))
+        self.assertEqual(sent["photo"].filename, "phase-snipe-dashboard.jpg")
         self.assertEqual(
             sent["reply_markup"].inline_keyboard[0][0].callback_data,
             "wallet:show",
@@ -126,46 +126,74 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
             call.kwargs["photo"]
             for call in message.chat.send_photo.await_args_list
         ]
-        self.assertTrue(sent_photos[0].name.endswith("dashboard.jpg"))
+        self.assertEqual(sent_photos[0].filename, "phase-snipe-dashboard.jpg")
         self.assertEqual(sent_photos[1], "dashboard")
 
-    async def test_dashboard_retries_transient_telegram_photo_error(self):
+    async def test_dashboard_network_error_uses_fast_text_fallback(self):
         message = FakeMessage()
-        successful_photo = SimpleNamespace(
-            chat_id=123,
-            message_id=458,
-            photo=[SimpleNamespace(file_id="dashboard-retried")],
+        message.chat.send_photo.side_effect = NetworkError(
+            "Internal Server Error (500)"
         )
-        message.chat.send_photo.side_effect = [
-            NetworkError("Internal Server Error (500)"),
-            successful_photo,
-        ]
 
-        with patch("bot.dashboard.asyncio.sleep", new_callable=AsyncMock):
-            await dashboard.send_dashboard(message, self.user_id)
+        await dashboard.send_dashboard(message, self.user_id)
 
-        self.assertEqual(message.chat.send_photo.await_count, 2)
-        message.chat.send_message.assert_not_awaited()
+        message.chat.send_photo.assert_awaited_once()
+        message.chat.send_document.assert_not_awaited()
+        message.chat.send_message.assert_awaited_once()
+        self.assertGreater(
+            dashboard._DASHBOARD_MEDIA_UNAVAILABLE_UNTIL,
+            dashboard.time.monotonic(),
+        )
 
-    async def test_dashboard_uses_document_if_telegram_rejects_photo_twice(self):
+    async def test_dashboard_uses_document_for_photo_bad_request(self):
         message = FakeMessage()
-        message.chat.send_photo.side_effect = [
-            NetworkError("Internal Server Error (500)"),
-            NetworkError("Internal Server Error (500)"),
-        ]
+        message.chat.send_photo.side_effect = BadRequest("unsupported photo")
 
-        with patch("bot.dashboard.asyncio.sleep", new_callable=AsyncMock):
-            await dashboard.send_dashboard(message, self.user_id)
+        await dashboard.send_dashboard(message, self.user_id)
 
-        self.assertEqual(message.chat.send_photo.await_count, 2)
+        message.chat.send_photo.assert_awaited_once()
         message.chat.send_document.assert_awaited_once()
-        self.assertTrue(
-            message.chat.send_document.await_args.kwargs["document"].name.endswith(
-                "dashboard.jpg"
-            )
+        self.assertEqual(
+            message.chat.send_document.await_args.kwargs["document"].filename,
+            "phase-snipe-dashboard.jpg",
         )
         message.chat.send_message.assert_not_awaited()
-        self.assertTrue(dashboard._DASHBOARD_PHOTO_UNAVAILABLE)
+
+    async def test_dashboard_skips_media_during_cooldown(self):
+        message = FakeMessage()
+        dashboard._DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = 200.0
+
+        with patch("bot.dashboard.time.monotonic", return_value=100.0):
+            await dashboard.send_dashboard(message, self.user_id)
+
+        message.chat.send_photo.assert_not_awaited()
+        message.chat.send_document.assert_not_awaited()
+        message.chat.send_message.assert_awaited_once()
+
+    async def test_callback_network_error_does_not_abort_action(self):
+        message = FakeMessage()
+        query = SimpleNamespace(
+            data="menu:home",
+            message=message,
+            from_user=SimpleNamespace(id=self.user_id),
+            answer=AsyncMock(side_effect=NetworkError("httpx.ConnectError")),
+        )
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=self.user_id),
+        )
+
+        with (
+            patch("bot.handlers.callbacks.is_rate_limited", return_value=False),
+            patch(
+                "bot.handlers.callbacks._touch_user_in_background",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await handle_callback(update, SimpleNamespace())
+
+        query.answer.assert_awaited_once()
+        message.chat.send_photo.assert_awaited_once()
 
     async def test_wallet_command_prompts_before_activation(self):
         message = FakeMessage()
