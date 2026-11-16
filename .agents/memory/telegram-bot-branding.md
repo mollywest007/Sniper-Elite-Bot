@@ -14,9 +14,9 @@ Do not include the trailing internal-close note in automatic TP/SL P/L notificat
 - Regular Telegram screens should remain text-only except the supplied main-dashboard image and P/L close-card image.
 - Use the supplied dashboard banner as-is, including its red crown logo, on `/start`, `/menu`, and main-menu navigation/refresh.
 - Compress the dashboard image and reuse its Telegram file ID after the first upload.
-- Retry temporary Telegram photo-send errors before falling back to a text-only menu.
+- Use a baseline JPEG, retry temporary photo-send errors once, then send the image as a document before falling back to text.
 - Keep TP/SL notification captions limited to the requested trade details; omit the trailing internal-close note.
 - Screen transitions from legacy photo messages should replace and remove the old photo when possible.
 - Preserve functional menu buttons, deposit instructions, and action icons.
 - Reusing the dashboard file ID avoids uploading the image on every menu visit.
-- A transient Telegram 500 previously caused the menu to lose its image, so retry before fallback.
+- Telegram photo sends returned repeated 500s; a document fallback keeps the logo visible when photo delivery fails.

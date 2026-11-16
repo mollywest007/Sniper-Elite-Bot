@@ -25,6 +25,13 @@ class FakeMessage:
                     photo=[SimpleNamespace(file_id="dashboard")],
                 )
             ),
+            send_document=AsyncMock(
+                return_value=SimpleNamespace(
+                    chat_id=123,
+                    message_id=459,
+                    document=SimpleNamespace(file_id="dashboard-document"),
+                )
+            ),
         )
         self.chat_id = 123
         self.message_id = 456
@@ -35,6 +42,8 @@ class FakeMessage:
 class WalletOnboardingTests(IsolatedAsyncioTestCase):
     def setUp(self):
         dashboard._DASHBOARD_FILE_ID = None
+        dashboard._DASHBOARD_DOCUMENT_FILE_ID = None
+        dashboard._DASHBOARD_PHOTO_UNAVAILABLE = False
         self.user_id = 912345
         self.previous_wallet_state = set(wallet_generated)
         wallet_generated.clear()
@@ -137,6 +146,26 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(message.chat.send_photo.await_count, 2)
         message.chat.send_message.assert_not_awaited()
+
+    async def test_dashboard_uses_document_if_telegram_rejects_photo_twice(self):
+        message = FakeMessage()
+        message.chat.send_photo.side_effect = [
+            NetworkError("Internal Server Error (500)"),
+            NetworkError("Internal Server Error (500)"),
+        ]
+
+        with patch("bot.dashboard.asyncio.sleep", new_callable=AsyncMock):
+            await dashboard.send_dashboard(message, self.user_id)
+
+        self.assertEqual(message.chat.send_photo.await_count, 2)
+        message.chat.send_document.assert_awaited_once()
+        self.assertTrue(
+            message.chat.send_document.await_args.kwargs["document"].name.endswith(
+                "dashboard.jpg"
+            )
+        )
+        message.chat.send_message.assert_not_awaited()
+        self.assertTrue(dashboard._DASHBOARD_PHOTO_UNAVAILABLE)
 
     async def test_wallet_command_prompts_before_activation(self):
         message = FakeMessage()
