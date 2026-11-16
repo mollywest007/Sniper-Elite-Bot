@@ -150,6 +150,22 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         message.chat.send_photo.assert_not_awaited()
         message.chat.send_message.assert_not_awaited()
 
+    async def test_dashboard_recovers_file_id_from_current_home_photo(self):
+        message = FakeMessage()
+        message.photo = [SimpleNamespace(file_id="existing-home-photo")]
+        message.caption = "*Main Menu*"
+
+        await dashboard.send_dashboard(
+            message,
+            self.user_id,
+            edit_existing=True,
+        )
+
+        message.edit_media.assert_awaited_once()
+        media = message.edit_media.await_args.kwargs["media"]
+        self.assertEqual(media.media, "existing-home-photo")
+        message.chat.send_photo.assert_not_awaited()
+
     async def test_dashboard_network_error_uses_fast_text_fallback(self):
         message = FakeMessage()
         message.chat.send_photo.side_effect = NetworkError(

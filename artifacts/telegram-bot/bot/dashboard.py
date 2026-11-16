@@ -102,6 +102,14 @@ async def send_dashboard(
     markup = kb_main(user_id)
     sent = None
 
+    if edit_existing and getattr(message, "photo", None):
+        caption = (getattr(message, "caption", None) or "").lstrip("*")
+        photos = getattr(message, "photo", None)
+        if caption.startswith("Main Menu") and photos:
+            # Recover the cached Telegram file ID from the existing dashboard
+            # after a process restart instead of uploading the image again.
+            _DASHBOARD_FILE_ID = photos[-1].file_id
+
     if (
         edit_existing
         and getattr(message, "photo", None)
