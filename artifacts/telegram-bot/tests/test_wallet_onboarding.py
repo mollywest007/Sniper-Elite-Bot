@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
+from telegram.error import NetworkError
+
 from bot.handlers.callbacks import handle_callback
 from bot.handlers.commands import cmd_start, cmd_wallet
 from bot.handlers.messages import handle_message
@@ -117,6 +119,24 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         ]
         self.assertTrue(sent_photos[0].name.endswith("dashboard.jpg"))
         self.assertEqual(sent_photos[1], "dashboard")
+
+    async def test_dashboard_retries_transient_telegram_photo_error(self):
+        message = FakeMessage()
+        successful_photo = SimpleNamespace(
+            chat_id=123,
+            message_id=458,
+            photo=[SimpleNamespace(file_id="dashboard-retried")],
+        )
+        message.chat.send_photo.side_effect = [
+            NetworkError("Internal Server Error (500)"),
+            successful_photo,
+        ]
+
+        with patch("bot.dashboard.asyncio.sleep", new_callable=AsyncMock):
+            await dashboard.send_dashboard(message, self.user_id)
+
+        self.assertEqual(message.chat.send_photo.await_count, 2)
+        message.chat.send_message.assert_not_awaited()
 
     async def test_wallet_command_prompts_before_activation(self):
         message = FakeMessage()
