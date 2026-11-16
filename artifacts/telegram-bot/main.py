@@ -9,6 +9,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.request import HTTPXRequest
 from bot.config import TELEGRAM_BOT_TOKEN
 from bot.database import init_pool, close_pool, seed, load_wallet_generated_users
 from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd_set
@@ -96,6 +97,25 @@ def build_application() -> Application:
     app = (
         Application.builder()
         .token(TELEGRAM_BOT_TOKEN)
+        .request(
+            HTTPXRequest(
+                connection_pool_size=32,
+                connect_timeout=2.0,
+                read_timeout=3.0,
+                write_timeout=3.0,
+                pool_timeout=1.0,
+                media_write_timeout=5.0,
+            )
+        )
+        .get_updates_request(
+            HTTPXRequest(
+                connection_pool_size=2,
+                connect_timeout=2.0,
+                read_timeout=15.0,
+                write_timeout=5.0,
+                pool_timeout=1.0,
+            )
+        )
         .concurrent_updates(PerUserUpdateProcessor(max_concurrent_updates=16))
         .post_init(post_init)
         .post_shutdown(post_shutdown)
@@ -125,23 +145,33 @@ def build_application() -> Application:
 def main() -> None:
     retry_delay = 2
     while True:
-        app = build_application()
+        started_at = time.monotonic()
         try:
+            app = build_application()
             logger.info("Starting Phase Snipe bot...")
             app.run_polling(
                 allowed_updates=Update.ALL_TYPES,
                 drop_pending_updates=False,
                 bootstrap_retries=-1,
             )
+            logger.info("Telegram polling stopped cleanly")
             return
         except NetworkError as exc:
+            delay = 2 if time.monotonic() - started_at >= 60 else retry_delay
             logger.warning(
                 "Telegram API connection failed; retrying bot startup in %ss: %s",
-                retry_delay,
+                delay,
                 exc,
             )
-            time.sleep(retry_delay)
-            retry_delay = min(retry_delay * 2, 30)
+        except Exception:
+            delay = 2 if time.monotonic() - started_at >= 60 else retry_delay
+            logger.exception(
+                "Bot runtime failed; restarting in %ss",
+                delay,
+            )
+
+        time.sleep(delay)
+        retry_delay = min(delay * 2, 30)
 
 if __name__ == "__main__":
     main()
