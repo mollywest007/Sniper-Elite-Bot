@@ -118,8 +118,8 @@ def screen_deposit(user_id: int | None = None) -> str:
         "Send SOL to this address:\n\n"
         f"`{BOT_WALLET_ADDRESS}`\n\n"
         "Tap the address above to copy it.\n\n"
-        "This address is shared. After the transfer is confirmed, send the "
-        "transaction hash to verify the deposit."
+        "After the transfer is confirmed, send the transaction hash to verify "
+        "the deposit."
     )
 
 
