@@ -1039,6 +1039,8 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             float(result["pnl_percent"]),
             sol_usd,
             details=(
+                f"Trade balance impact: `"
+                f"{'+' if realized_pnl > 0 else ''}{f_sol(realized_pnl)} SOL`",
                 f"Proceeds: `{f_sol(result['value_sol'])} SOL`",
                 f"Available: `{f_sol(result['balance_sol'])} SOL`",
             ),

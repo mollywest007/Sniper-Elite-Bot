@@ -186,13 +186,13 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
 
     async def test_confirmation_closes_only_the_users_open_position(self):
         position = make_position()
-        market = make_market()
+        market = {**make_market(), "price_sol": 0.0017}
         settled = {
             "symbol": "TEST",
-            "value_sol": 12.0,
-            "pnl_sol": 2.0,
-            "pnl_percent": 20.0,
-            "balance_sol": 17.0,
+            "value_sol": 0.17,
+            "pnl_sol": -0.83,
+            "pnl_percent": -83.0,
+            "balance_sol": 4.17,
         }
         with (
             patch(
@@ -228,8 +228,11 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
             user_id=USER_ID,
         )
         self.assertIn("Position Closed", text)
-        self.assertIn("+2.0000 SOL (+20.00%)", text)
-        self.assertIn("+$280.00", text)
+        self.assertIn("-0.8300 SOL (-83.00%)", text)
+        self.assertIn("-$116.20", text)
+        self.assertIn("Trade balance impact: `-0.8300 SOL`", text)
+        self.assertIn("Proceeds: `0.1700 SOL`", text)
+        self.assertIn("Available: `4.1700 SOL`", text)
         self.assertIn("internal portfolio close", text)
         self.assertEqual(markup.inline_keyboard[0][0].callback_data, "portfolio")
 
