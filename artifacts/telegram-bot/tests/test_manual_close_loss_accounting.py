@@ -29,7 +29,9 @@ class ManualCloseLossAccountingTests(IsolatedAsyncioTestCase):
             "token_symbol": "TEST",
             "token_name": "Test Token",
             "contract_address": "11111111111111111111111111111111",
-            "amount_tokens": 100.0,
+            # Rounded token quantity must not replace the exact SOL buy cost.
+            "amount_tokens": 99.999999999,
+            "invested_sol": Decimal("1.000000000"),
             "entry_price_sol": 0.01,
             "take_profit_percent": 50.0,
             "stop_loss_percent": 20.0,

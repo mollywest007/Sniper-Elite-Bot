@@ -288,7 +288,9 @@ async def _show_position_tracker(query, user_id: int, position_id: int):
         entry_price = float(position["entry_price_sol"])
         current_price = float(market["price_sol"])
         amount_tokens = float(position["amount_tokens"])
-        invested_sol = amount_tokens * entry_price
+        invested_sol = float(
+            position.get("invested_sol") or amount_tokens * entry_price
+        )
         value_sol = amount_tokens * current_price
         pnl_sol = value_sol - invested_sol
         pnl_percent = pnl_sol / invested_sol * 100 if invested_sol else 0.0
@@ -972,7 +974,10 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
 
         current_price = float(market["price_sol"])
         amount_tokens = float(position["amount_tokens"])
-        invested_sol = amount_tokens * float(position["entry_price_sol"])
+        invested_sol = float(
+            position.get("invested_sol")
+            or amount_tokens * float(position["entry_price_sol"])
+        )
         proceeds_sol = amount_tokens * current_price
         pnl_sol = proceeds_sol - invested_sol
         pnl_percent = pnl_sol / invested_sol * 100 if invested_sol else 0

@@ -159,6 +159,19 @@ async def seed() -> None:
                    NOT NULL DEFAULT TRUE"""
         )
         await conn.execute(
+            """ALTER TABLE positions
+               ADD COLUMN IF NOT EXISTS invested_sol NUMERIC(18,9)"""
+        )
+        await conn.execute(
+            """UPDATE positions
+               SET invested_sol=ROUND(amount_tokens * entry_price_sol, 9)
+               WHERE invested_sol IS NULL"""
+        )
+        await conn.execute(
+            """ALTER TABLE positions
+               ALTER COLUMN invested_sol SET NOT NULL"""
+        )
+        await conn.execute(
             "ALTER TABLE positions ALTER COLUMN auto_sell SET DEFAULT TRUE"
         )
         await conn.execute(
@@ -666,11 +679,11 @@ async def execute_user_trade(
             position = await conn.fetchrow(
                 """INSERT INTO positions
                    (telegram_user_id, wallet_id, token_symbol, token_name,
-                    contract_address, amount_tokens, value_sol,
+                    contract_address, amount_tokens, invested_sol, value_sol,
                     entry_price_sol, current_price_sol, pnl_percent, pnl_sol,
                     market_cap_usd, liquidity_usd,
                     take_profit_percent, stop_loss_percent, auto_sell)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,'0','0',$9,$10,$11,$12,$13)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$8,'0','0',$9,$10,$11,$12,$13)
                    RETURNING id""",
                 user_id,
                 wallet_id,
@@ -727,12 +740,27 @@ async def settle_position_if_triggered(
             if not position:
                 return None
 
-            amount_tokens = float(position["amount_tokens"])
-            entry_price_sol = float(position["entry_price_sol"])
-            value_sol = amount_tokens * current_price_sol
-            invested_sol = amount_tokens * entry_price_sol
-            pnl_sol = value_sol - invested_sol
-            pnl_percent = (pnl_sol / invested_sol * 100) if invested_sol else 0.0
+            try:
+                current_price = Decimal(str(current_price_sol))
+                amount_tokens = Decimal(str(position["amount_tokens"]))
+                invested_sol = Decimal(str(position["invested_sol"]))
+                if not current_price.is_finite() or current_price <= 0:
+                    return None
+                value_sol = (amount_tokens * current_price).quantize(
+                    Decimal("0.000000001"),
+                    rounding=ROUND_HALF_UP,
+                )
+                pnl_sol = value_sol - invested_sol
+                pnl_percent = (
+                    float(pnl_sol / invested_sol * 100)
+                    if invested_sol
+                    else 0.0
+                )
+            except (InvalidOperation, TypeError, ValueError):
+                logger.exception(
+                    "Invalid cost basis or quote for position %s", position_id
+                )
+                return None
             take_profit_percent = float(position["take_profit_percent"])
             stop_loss_percent = float(position["stop_loss_percent"])
 
@@ -837,8 +865,8 @@ async def settle_position_if_triggered(
                 "contract_address": position["contract_address"],
                 "reason": reason,
                 "current_price_sol": current_price_sol,
-                "value_sol": value_sol,
-                "pnl_sol": pnl_sol,
+                "value_sol": float(value_sol),
+                "pnl_sol": float(pnl_sol),
                 "pnl_percent": pnl_percent,
                 "balance_sol": float(balance_row["balance_sol"]),
                 "tx_hash": tx_hash,
@@ -1055,7 +1083,7 @@ async def refresh_user_positions(user_id: int) -> list[dict[str, Any]]:
                 amount_tokens = float(position["amount_tokens"])
                 entry_price = float(position["entry_price_sol"])
                 value_sol = amount_tokens * current_price
-                invested_sol = amount_tokens * entry_price
+                invested_sol = float(position["invested_sol"])
                 pnl_sol = value_sol - invested_sol
                 pnl_percent = (pnl_sol / invested_sol * 100) if invested_sol else 0
             except (KeyError, TypeError, ValueError, ZeroDivisionError):
