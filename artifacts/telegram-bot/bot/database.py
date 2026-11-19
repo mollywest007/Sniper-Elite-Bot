@@ -697,10 +697,12 @@ async def settle_position_if_triggered(
     force: bool = False,
     user_id: int | None = None,
 ) -> dict[str, Any] | None:
-    """Close an open position and credit the user ledger.
+    """Close an open position and credit its remaining market value.
 
     The position lock and ledger credit share one transaction so a scheduled
     monitor cannot sell the same position twice or credit a partial result.
+    The buy amount was already debited when the position opened, so credit only
+    the current proceeds here; the difference from the buy cost is the P/L.
     With force=True, close it manually regardless of TP/SL. When user_id is
     provided, only that user's position can be closed.
     """
