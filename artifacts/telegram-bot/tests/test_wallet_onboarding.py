@@ -114,6 +114,8 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         sent = message.chat.send_photo.await_args.kwargs
         self.assertIn("Main Menu", sent["caption"])
         self.assertEqual(sent["photo"].filename, "phase-snipe-dashboard.jpg")
+        message.edit_media.assert_not_awaited()
+        message.delete.assert_awaited_once()
         self.assertEqual(
             sent["reply_markup"].inline_keyboard[0][0].callback_data,
             "wallet:show",

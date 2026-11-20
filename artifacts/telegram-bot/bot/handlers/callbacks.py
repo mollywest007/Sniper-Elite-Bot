@@ -175,7 +175,7 @@ async def _replace_with_dashboard(query, user_id: int, wallet_value: float | Non
         message,
         user_id,
         wallet_value,
-        edit_existing=True,
+        edit_existing=False,
     )
     if getattr(sent, "message_id", None) != getattr(message, "message_id", None):
         asyncio.create_task(_delete_replaced_message(message))
