@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from telegram.error import BadRequest, NetworkError
 
-from bot.handlers.callbacks import handle_callback
+from bot.handlers.callbacks import _edit, handle_callback
 from bot.handlers.commands import cmd_start, cmd_wallet
 from bot.handlers.messages import handle_message
 from bot.keyboards import kb_main
@@ -216,6 +216,24 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         message.chat.send_photo.assert_not_awaited()
         message.chat.send_document.assert_not_awaited()
         message.chat.send_message.assert_awaited_once()
+
+    async def test_text_screen_edits_in_place_without_extra_send_or_delete(self):
+        message = FakeMessage()
+        message.text = "Existing wallet screen"
+        query = SimpleNamespace(
+            message=message,
+            from_user=SimpleNamespace(id=self.user_id),
+        )
+
+        await _edit(query, "Updated wallet screen", kb_main(self.user_id))
+
+        message.edit_text.assert_awaited_once()
+        self.assertEqual(
+            message.edit_text.await_args.args[0],
+            "Updated wallet screen",
+        )
+        message.chat.send_message.assert_not_awaited()
+        message.delete.assert_not_awaited()
 
     async def test_callback_network_error_does_not_abort_action(self):
         message = FakeMessage()

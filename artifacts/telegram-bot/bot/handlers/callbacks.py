@@ -68,14 +68,36 @@ async def _edit(query, text: str, markup: InlineKeyboardMarkup):
         return
 
     try:
-        sent_message = await _send_replacement(message, text, markup)
-        user = getattr(query, "from_user", None)
-        if user:
-            remember_active_screen(user.id, sent_message)
-        asyncio.create_task(_delete_replaced_message(message))
-        return sent_message
+        if (
+            getattr(message, "text", None) is not None
+            and not getattr(message, "photo", None)
+            and callable(getattr(message, "edit_text", None))
+        ):
+            try:
+                await message.edit_text(
+                    text,
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=markup,
+                )
+                sent_message = message
+            except BadRequest as e:
+                if "message is not modified" in str(e).lower():
+                    sent_message = message
+                else:
+                    logger.debug("Could not edit current Telegram screen; replacing it: %s", e)
+                    sent_message = await _send_replacement(message, text, markup)
+                    asyncio.create_task(_delete_replaced_message(message))
+        else:
+            sent_message = await _send_replacement(message, text, markup)
+            asyncio.create_task(_delete_replaced_message(message))
     except TelegramError as e:
-        logger.warning("Could not send Telegram screen replacement: %s", e)
+        logger.warning("Could not update Telegram screen: %s", e)
+        return
+
+    user = getattr(query, "from_user", None)
+    if user:
+        remember_active_screen(user.id, sent_message)
+    return sent_message
 
 
 async def _send_pnl_card(
