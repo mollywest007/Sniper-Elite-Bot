@@ -14,8 +14,8 @@ class FakeMessage:
 
 
 class SnipeBalanceRequirementTests(IsolatedAsyncioTestCase):
-    def test_requirement_is_ten_sol(self):
-        self.assertEqual(MINIMUM_SNIPE_BALANCE_SOL, 10.0)
+    def test_requirement_is_eight_sol(self):
+        self.assertEqual(MINIMUM_SNIPE_BALANCE_SOL, 8.0)
 
     async def test_callback_flow_shows_requirement_below_ten_sol(self):
         message = FakeMessage()
@@ -24,13 +24,13 @@ class SnipeBalanceRequirementTests(IsolatedAsyncioTestCase):
         with patch(
             "bot.handlers.callbacks.get_user_balance",
             new_callable=AsyncMock,
-            return_value=9.99,
+            return_value=7.99,
         ):
             await execute_callback_buy(query, 123, "token-address")
 
         text = message.chat.send_message.await_args.args[0]
         self.assertIn("Snipe balance requirement", text)
-        self.assertIn("10.0000 SOL", text)
+        self.assertIn("8.0000 SOL", text)
         self.assertIn("Sorry to our current users for this change.", text)
         self.assertIn("Markets move fast", text)
 
@@ -42,7 +42,7 @@ class SnipeBalanceRequirementTests(IsolatedAsyncioTestCase):
             patch(
                 "bot.handlers.callbacks.get_user_balance",
                 new_callable=AsyncMock,
-                return_value=10.0,
+                return_value=8.0,
             ),
             patch(
                 "bot.handlers.callbacks.get_wallet",

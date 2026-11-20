@@ -301,13 +301,14 @@ async def sync_wallet_balance(address: str) -> float:
     return live
 
 
-async def get_user_balance(user_id: int) -> float:
+async def get_user_balance(user_id: int, *, ensure: bool = True) -> float:
     """Read only this Telegram user's internal ledger balance.
 
     The shared Solana wallet is deliberately not used here. It is the common
     on-chain address, while balances shown in the bot belong to bot_accounts.
     """
-    await ensure_bot_user(user_id)
+    if ensure:
+        await ensure_bot_user(user_id)
     async with pool().acquire() as conn:
         row = await conn.fetchrow(
             "SELECT balance_sol FROM bot_accounts WHERE telegram_user_id=$1",
@@ -1028,8 +1029,12 @@ async def update_sniper_status(
             )
 
 
-async def get_positions(user_id: int | None = None) -> list[dict[str, Any]]:
-    if user_id is not None:
+async def get_positions(
+    user_id: int | None = None,
+    *,
+    ensure: bool = True,
+) -> list[dict[str, Any]]:
+    if user_id is not None and ensure:
         await ensure_bot_user(user_id)
     async with pool().acquire() as conn:
         if user_id is None:
@@ -1111,12 +1116,17 @@ async def get_wallet_valuation(
     refresh_positions: bool = False,
 ) -> dict[str, Any]:
     """Return the latest stored valuation; live refresh is optional."""
-    position_reader = (
-        refresh_user_positions if refresh_positions else get_positions
-    )
+    if not refresh_positions:
+        # Wallet screens read two existing records. Ensure the account once,
+        # rather than racing duplicate ensure queries from both readers.
+        await ensure_bot_user(user_id)
     positions, cash_balance = await asyncio.gather(
-        position_reader(user_id),
-        get_user_balance(user_id),
+        (
+            refresh_user_positions(user_id)
+            if refresh_positions
+            else get_positions(user_id, ensure=False)
+        ),
+        get_user_balance(user_id, ensure=False),
     )
     positions_value = sum(float(p["value_sol"]) for p in positions)
     unrealized_pnl = sum(float(p["pnl_sol"]) for p in positions)
