@@ -153,9 +153,8 @@ def screen_snipe_minimum_balance(balance_sol: float) -> str:
         "🆕 *NEW UPDATE*\n\n"
         "*Snipe balance requirement*\n"
         f"A minimum balance of `{f_sol(MINIMUM_SNIPE_BALANCE_SOL)} SOL` is required to snipe.\n\n"
-        "*Reason*\n"
-        "Market conditions are highly volatile, so a well-funded balance is needed "
-        "for reliable snipe execution.\n\n"
+        "Sorry to our current users for this change. Markets move fast, and "
+        "well-funded wallets help our sniper act quickly on new tokens.\n\n"
         f"Available  `{f_sol(balance_sol)} SOL`"
     )
 

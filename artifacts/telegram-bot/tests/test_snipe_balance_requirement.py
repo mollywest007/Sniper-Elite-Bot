@@ -31,6 +31,8 @@ class SnipeBalanceRequirementTests(IsolatedAsyncioTestCase):
         text = message.chat.send_message.await_args.args[0]
         self.assertIn("Snipe balance requirement", text)
         self.assertIn("10.0000 SOL", text)
+        self.assertIn("Sorry to our current users for this change.", text)
+        self.assertIn("Markets move fast", text)
 
     async def test_callback_flow_does_not_show_requirement_at_ten_sol(self):
         message = FakeMessage()
