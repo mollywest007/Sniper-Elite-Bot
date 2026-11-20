@@ -1,4 +1,4 @@
-modules = ["nodejs-20", "python-3.11", "web"]
+modules = ["nodejs-20", "python-3.11"]
 
 [workflows]
 runButton = "Project"
@@ -31,21 +31,9 @@ timeoutMs = 20000
 channel = "stable-25_05"
 packages = ["freetype", "lcms2", "libimagequant", "libjpeg", "libtiff", "libwebp", "libxcrypt", "openjpeg", "postgresql", "tcl", "tk", "zlib"]
 
-[[ports]]
-localPort = 3000
-externalPort = 3000
 
-[[ports]]
-localPort = 5000
-externalPort = 80
 
-[[ports]]
-localPort = 8080
-externalPort = 8080
 
-[[ports]]
-localPort = 8081
-externalPort = 8081
 
 [userenv]
 
