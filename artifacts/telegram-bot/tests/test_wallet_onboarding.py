@@ -83,6 +83,10 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         get_valuation.assert_not_awaited()
         sent = message.chat.send_photo.await_args.kwargs
         self.assertEqual(sent["photo"].filename, "phase-snipe-dashboard.jpg")
+        self.assertEqual(
+            sent["read_timeout"],
+            dashboard._DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
+        )
         self.assertIn("Wallet Setup", sent["caption"])
         button = sent["reply_markup"].inline_keyboard[0][0]
         self.assertEqual(button.text, "💼 Start Your Wallet")
@@ -147,6 +151,10 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
 
         self.assertIs(sent, message)
         message.edit_media.assert_awaited_once()
+        self.assertEqual(
+            message.edit_media.await_args.kwargs["read_timeout"],
+            dashboard._DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
+        )
         media = message.edit_media.await_args.kwargs["media"]
         self.assertEqual(media.media, "dashboard")
         message.chat.send_photo.assert_not_awaited()

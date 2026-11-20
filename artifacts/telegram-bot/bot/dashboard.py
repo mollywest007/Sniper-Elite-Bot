@@ -16,6 +16,7 @@ _DASHBOARD_FILE_ID: str | None = None
 _DASHBOARD_DOCUMENT_FILE_ID: str | None = None
 _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = 0.0
 _DASHBOARD_MEDIA_COOLDOWN_SECONDS = 30.0
+_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS = 3.0
 
 
 async def _send_dashboard_photo(message, caption: str, markup):
@@ -29,6 +30,7 @@ async def _send_dashboard_photo(message, caption: str, markup):
         try:
             return await message.chat.send_photo(
                 photo=_DASHBOARD_FILE_ID,
+                read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
                 **options,
             )
         except BadRequest:
@@ -37,7 +39,11 @@ async def _send_dashboard_photo(message, caption: str, markup):
 
     with _DASHBOARD_IMAGE.open("rb") as image:
         photo = InputFile(image, filename="phase-snipe-dashboard.jpg")
-    return await message.chat.send_photo(photo=photo, **options)
+    return await message.chat.send_photo(
+        photo=photo,
+        read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
+        **options,
+    )
 
 
 async def _send_dashboard_document(message, caption: str, markup):
@@ -51,6 +57,7 @@ async def _send_dashboard_document(message, caption: str, markup):
         try:
             return await message.chat.send_document(
                 document=_DASHBOARD_DOCUMENT_FILE_ID,
+                read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
                 **options,
             )
         except BadRequest:
@@ -58,7 +65,11 @@ async def _send_dashboard_document(message, caption: str, markup):
 
     with _DASHBOARD_IMAGE.open("rb") as image:
         document = InputFile(image, filename="phase-snipe-dashboard.jpg")
-    return await message.chat.send_document(document=document, **options)
+    return await message.chat.send_document(
+        document=document,
+        read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
+        **options,
+    )
 
 
 async def _send_text_dashboard(message, text: str, markup, edit_existing: bool):
@@ -124,6 +135,7 @@ async def send_dashboard(
                     parse_mode=ParseMode.MARKDOWN,
                 ),
                 reply_markup=markup,
+                read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
             )
             if isinstance(sent, bool):
                 sent = message
