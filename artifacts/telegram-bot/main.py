@@ -28,7 +28,7 @@ BOT_PROFILE_DESCRIPTION = (
     "the arena. Buy, sell and snipe instantly. Exclusive realtime data and\n"
     "automation"
 )
-_NETWORK_ERROR_LOG_INTERVAL_SECONDS = 300
+_NETWORK_ERROR_LOG_INTERVAL_SECONDS = 60
 _last_network_error_log_at = 0.0
 
 
@@ -117,20 +117,20 @@ def build_application() -> Application:
         .request(
             HTTPXRequest(
                 connection_pool_size=32,
-                connect_timeout=5.0,
-                read_timeout=10.0,
-                write_timeout=5.0,
-                pool_timeout=1.0,
-                media_write_timeout=5.0,
+                connect_timeout=10.0,
+                read_timeout=30.0,
+                write_timeout=10.0,
+                pool_timeout=5.0,
+                media_write_timeout=10.0,
             )
         )
         .get_updates_request(
             HTTPXRequest(
                 connection_pool_size=2,
-                connect_timeout=2.0,
-                read_timeout=15.0,
-                write_timeout=5.0,
-                pool_timeout=1.0,
+                connect_timeout=10.0,
+                read_timeout=30.0,
+                write_timeout=10.0,
+                pool_timeout=5.0,
             )
         )
         .concurrent_updates(PerUserUpdateProcessor(max_concurrent_updates=16))
