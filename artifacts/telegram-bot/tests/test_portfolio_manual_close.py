@@ -227,13 +227,17 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
             force=True,
             user_id=USER_ID,
         )
-        self.assertIn("Position Closed", text)
-        self.assertIn("-0.8300 SOL (-83.00%)", text)
-        self.assertIn("-$116.20", text)
-        self.assertIn("Trade balance impact: `-0.8300 SOL`", text)
-        self.assertIn("Proceeds: `0.1700 SOL`", text)
-        self.assertIn("Available: `4.1700 SOL`", text)
-        self.assertIn("internal portfolio close", text)
+        self.assertEqual(
+            text,
+            "*✅ Position Closed*\n\n"
+            "Token: `TEST`\n\n"
+            "Realized P/L: `-0.8300 SOL (-83.00%)`\n\n"
+            "USD estimate at current SOL rate: `-$116.20`\n\n"
+            "_USD is converted at the current rate, not the trade-time rate._\n\n"
+            "Trade balance impact: `-0.8300 SOL`\n\n"
+            "Proceeds: `0.1700 SOL`\n\n"
+            "Available: `4.1700 SOL`",
+        )
         self.assertEqual(markup.inline_keyboard[0][0].callback_data, "portfolio")
 
     async def test_missing_live_quote_leaves_position_open(self):

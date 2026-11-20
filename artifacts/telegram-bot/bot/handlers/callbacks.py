@@ -1049,10 +1049,6 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
                 f"Proceeds: `{f_sol(result['value_sol'])} SOL`",
                 f"Available: `{f_sol(result['balance_sol'])} SOL`",
             ),
-            note=(
-                "This was an internal portfolio close; no on-chain sell "
-                "transaction was sent."
-            ),
         )
         return await _send_pnl_card(
             query,
