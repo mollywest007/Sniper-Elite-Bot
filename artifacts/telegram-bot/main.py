@@ -1,16 +1,18 @@
 import asyncio
 import time
 from telegram import BotCommand, Update
-from telegram.error import NetworkError
+from telegram.error import NetworkError, TelegramError
 from telegram.ext import (
+    ApplicationHandlerStop,
     Application,
     CommandHandler,
     CallbackQueryHandler,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 from telegram.request import HTTPXRequest
-from bot.config import TELEGRAM_BOT_TOKEN
+from bot.config import BLOCKED_TELEGRAM_USERNAMES, TELEGRAM_BOT_TOKEN
 from bot.database import init_pool, close_pool, seed, load_wallet_generated_users
 from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd_set
 from bot.handlers.callbacks import handle_callback
@@ -54,6 +56,33 @@ async def on_error(update: object, context) -> None:
         error,
         exc_info=(type(error), error, error.__traceback__) if error else None,
     )
+
+
+async def reject_blocked_user(update: Update, context) -> None:
+    """Reject blocked usernames before any bot command or callback can run."""
+    user = update.effective_user
+    username = (getattr(user, "username", None) or "").lstrip("@").casefold()
+    if username not in BLOCKED_TELEGRAM_USERNAMES:
+        return
+
+    logger.warning(
+        "Rejected blocked Telegram user: username=@%s user_id=%s",
+        username,
+        getattr(user, "id", "unknown"),
+    )
+    try:
+        if update.callback_query:
+            await update.callback_query.answer(
+                "You don't have access to this bot.",
+                show_alert=True,
+            )
+        elif update.effective_message:
+            await update.effective_message.reply_text(
+                "You don't have access to this bot."
+            )
+    except TelegramError as exc:
+        logger.info("Could not send blocked-user notice: %s", exc)
+    raise ApplicationHandlerStop
 
 
 async def _sync_bot_metadata(bot) -> None:
@@ -145,6 +174,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("help",   cmd_help))
     app.add_handler(CommandHandler("set",    cmd_set))
 
+    app.add_handler(TypeHandler(Update, reject_blocked_user), group=-1)
     app.add_handler(CallbackQueryHandler(handle_callback))
 
     app.add_handler(
