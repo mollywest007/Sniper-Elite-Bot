@@ -1,7 +1,7 @@
 modules = ["nodejs-20", "python-3.11"]
 
 [workflows]
-runButton = "Project"
+runButton = "Telegram Bot"
 
 [[workflows.workflow]]
 name = "Project"
