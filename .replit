@@ -34,3 +34,7 @@ packages = ["freetype", "lcms2", "libimagequant", "libjpeg", "libtiff", "libwebp
 [userenv]
 
 [userenv.shared]
+
+[deployment]
+deploymentTarget = "vm"
+run = ["uv", "run", "--project", ".", "--locked", "python", "artifacts/telegram-bot/main.py"]
