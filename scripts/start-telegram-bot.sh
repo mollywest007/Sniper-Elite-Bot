@@ -19,6 +19,14 @@ if [[ -z "$UV_BIN" ]]; then
   done
 fi
 
+if [[ -x "$PYTHON_BIN" ]] \
+  && "$PYTHON_BIN" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 11))' \
+    >/dev/null 2>&1; then
+  PYTHON_SELECTOR="$PYTHON_BIN"
+else
+  PYTHON_SELECTOR="3.11"
+fi
+
 if [[ "${1:-}" == "--background" ]]; then
   if [[ -z "$SETSID_BIN" && -x /usr/bin/setsid ]]; then
     SETSID_BIN="/usr/bin/setsid"
@@ -38,12 +46,32 @@ fi
 
 export PATH="$ROOT_DIR/.pythonlibs/bin:$(dirname -- "$UV_BIN"):$PATH"
 cd "$ROOT_DIR/artifacts/telegram-bot"
-if [[ ! -x "$PYTHON_BIN" ]]; then
-  echo "Could not find the configured Python 3.11 runtime at $PYTHON_BIN." >&2
-  exit 127
-fi
 
-flock -n -E 99 "$LOCK_FILE" "$UV_BIN" run --project "$ROOT_DIR" --python "$PYTHON_BIN" --locked python main.py
+flock -n -E 99 "$LOCK_FILE" bash -c '
+  uv_bin="$1"
+  root_dir="$2"
+  python_selector="$3"
+  cd "$root_dir/artifacts/telegram-bot" || exit 1
+
+  restart_delay=2
+  while true; do
+    started_at=$SECONDS
+    "$uv_bin" run --project "$root_dir" --python "$python_selector" --locked python main.py
+    status=$?
+
+    if (( SECONDS - started_at >= 60 )); then
+      restart_delay=2
+    fi
+
+    printf "Telegram bot process exited with status %s; restarting in %ss.\\n" \
+      "$status" "$restart_delay" >&2
+    sleep "$restart_delay"
+    restart_delay=$((restart_delay * 2))
+    if (( restart_delay > 30 )); then
+      restart_delay=30
+    fi
+  done
+' phase-snipe-supervisor "$UV_BIN" "$ROOT_DIR" "$PYTHON_SELECTOR"
 status=$?
 
 if [[ $status -eq 99 ]]; then
