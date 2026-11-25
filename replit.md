@@ -6,7 +6,11 @@ and commands. There is no website or browser dashboard.
 
 ## Run & Operate
 
-- Telegram Bot workflow: `cd artifacts/telegram-bot && uv run python main.py`
+- Workspace boot launches `scripts/start-telegram-bot.sh --background`.
+- The **Telegram Bot** workflow and VM deployment both use
+  `bash scripts/start-telegram-bot.sh`.
+- Startup requires `TELEGRAM_BOT_TOKEN` and `DATABASE_URL`, pins Python 3.11,
+  and keeps only one local polling process.
 - After changing Python bot code: restart the **Telegram Bot** workflow.
 - Required secret: `TELEGRAM_BOT_TOKEN`
 - Optional environment variables: `BOT_WALLET_ADDRESS`, `BOT_WALLET_PRIVATE_KEY`,
@@ -49,7 +53,8 @@ After a fresh import:
    `TELEGRAM_BOT_TOKEN` as a Replit Secret. The optional
    `BOT_ADMIN_TELEGRAM_ID` must be a numeric Telegram user ID. The Telegram Bot
    workflow installs the Python dependencies through `uv` automatically.
-4. Start the **Telegram Bot** workflow.
+4. The workspace boot hook starts the bot automatically. Use the
+   **Telegram Bot** workflow to start or inspect it manually.
 5. Send `/start` to the bot in Telegram.
 
 ## Architecture decisions
