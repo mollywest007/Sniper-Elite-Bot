@@ -7,6 +7,7 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 LOCK_FILE="${TMPDIR:-/tmp}/phase-snipe-telegram-bot.lock"
 LOG_FILE="${TMPDIR:-/tmp}/phase-snipe-telegram-bot.log"
 UV_BIN="$(command -v uv 2>/dev/null || true)"
+PYTHON_BIN="$ROOT_DIR/.pythonlibs/bin/python"
 SETSID_BIN="$(command -v setsid 2>/dev/null || true)"
 
 if [[ -z "$UV_BIN" ]]; then
@@ -37,7 +38,12 @@ fi
 
 export PATH="$ROOT_DIR/.pythonlibs/bin:$(dirname -- "$UV_BIN"):$PATH"
 cd "$ROOT_DIR/artifacts/telegram-bot"
-flock -n -E 99 "$LOCK_FILE" "$UV_BIN" run --project "$ROOT_DIR" --locked python main.py
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  echo "Could not find the configured Python 3.11 runtime at $PYTHON_BIN." >&2
+  exit 127
+fi
+
+flock -n -E 99 "$LOCK_FILE" "$UV_BIN" run --project "$ROOT_DIR" --python "$PYTHON_BIN" --locked python main.py
 status=$?
 
 if [[ $status -eq 99 ]]; then
