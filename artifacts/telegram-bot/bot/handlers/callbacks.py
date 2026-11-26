@@ -45,6 +45,30 @@ from ..config import BOT_WALLET_ADDRESS
 from ..logger import logger
 
 
+def _can_process_after_expired_ack(callback_data: str) -> bool:
+    """Allow expired acknowledgement IDs through for safe screen navigation only."""
+    if callback_data in {
+        "menu:home",
+        "menu:refresh",
+        "wallet:show",
+        "wallet:panel",
+        "wallet:refresh",
+        "wallet:history",
+        "sniper:panel",
+        "sniper:list",
+        "portfolio",
+        "alerts:menu",
+        "settings:menu",
+        "security:menu",
+        "copy:menu",
+        "limits:menu",
+        "help:show",
+        "wins:show",
+    }:
+        return True
+    return callback_data.startswith("wins:show:")
+
+
 async def _send_replacement(message, text: str, markup: InlineKeyboardMarkup):
     """Send a new screen so Telegram does not mark the message as edited."""
     try:
@@ -519,12 +543,21 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     except BadRequest as e:
         error = str(e).lower()
         if "query is too old" in error or "query id is invalid" in error:
-            logger.info(
-                "Ignoring expired Telegram callback: user=%s data=%s",
-                getattr(update.effective_user, "id", "unknown"),
-                query.data or "<empty>",
-            )
-            return
+            callback_data = query.data or ""
+            if _can_process_after_expired_ack(callback_data):
+                logger.warning(
+                    "Telegram callback acknowledgement expired; processing safe navigation: "
+                    "user=%s data=%s",
+                    getattr(update.effective_user, "id", "unknown"),
+                    callback_data,
+                )
+            else:
+                logger.info(
+                    "Ignoring expired Telegram action to avoid replay: user=%s data=%s",
+                    getattr(update.effective_user, "id", "unknown"),
+                    callback_data or "<empty>",
+                )
+                return
         raise
     except NetworkError as e:
         logger.warning(
