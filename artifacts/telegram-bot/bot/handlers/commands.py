@@ -28,7 +28,11 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if user.id in wallet_generated:
         _, valuation = await asyncio.gather(
             touch_bot_user(user.id),
-            get_wallet_valuation(user.id, ensure_user=False),
+            get_wallet_valuation(
+                user.id,
+                ensure_user=False,
+                summary_only=True,
+            ),
         )
         wallet_value = valuation["total_value"]
     else:
@@ -48,7 +52,11 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if user.id in wallet_generated:
         _, valuation = await asyncio.gather(
             touch_bot_user(user.id),
-            get_wallet_valuation(user.id, ensure_user=False),
+            get_wallet_valuation(
+                user.id,
+                ensure_user=False,
+                summary_only=True,
+            ),
         )
         wallet_value = valuation["total_value"]
     else:
@@ -75,7 +83,11 @@ async def cmd_wallet(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     _, valuation = await asyncio.gather(
         touch_bot_user(user.id),
-        get_wallet_valuation(user.id, ensure_user=False),
+        get_wallet_valuation(
+            user.id,
+            ensure_user=False,
+            summary_only=True,
+        ),
     )
     await _reply(
         update,

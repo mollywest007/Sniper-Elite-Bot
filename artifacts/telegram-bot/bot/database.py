@@ -1115,6 +1115,7 @@ async def get_wallet_valuation(
     *,
     refresh_positions: bool = False,
     ensure_user: bool = True,
+    summary_only: bool = False,
 ) -> dict[str, Any]:
     """Return the latest stored valuation; live refresh is optional."""
     if ensure_user and not refresh_positions:
@@ -1125,29 +1126,49 @@ async def get_wallet_valuation(
             refresh_user_positions(user_id),
             get_user_balance(user_id, ensure=False),
         )
+        positions_value = sum(float(p["value_sol"]) for p in positions)
+        unrealized_pnl = sum(float(p["pnl_sol"]) for p in positions)
     else:
-        # For common wallet/menu screens, read cash and saved position values
-        # in one database round trip. Live quotes remain exclusive to explicit
-        # refreshes and trade decisions.
         async with pool().acquire() as conn:
-            rows = await conn.fetch(
-                """SELECT a.balance_sol AS account_balance_sol, p.*
-                   FROM bot_accounts AS a
-                   LEFT JOIN positions AS p
-                     ON p.telegram_user_id = a.telegram_user_id
-                   WHERE a.telegram_user_id = $1""",
-                user_id,
-            )
-        cash_balance = float(rows[0]["account_balance_sol"]) if rows else 0.0
-        positions = []
-        for row in rows:
-            position = dict(row)
-            position.pop("account_balance_sol", None)
-            if position.get("id") is not None:
-                positions.append(position)
+            if summary_only:
+                # Wallet/menu views need totals, not every position row.
+                # Aggregate inside PostgreSQL to reduce data transfer and
+                # Python work while always reading the authoritative balance.
+                row = await conn.fetchrow(
+                    """SELECT a.balance_sol AS account_balance_sol,
+                              COALESCE(SUM(p.value_sol), 0) AS positions_value,
+                              COALESCE(SUM(p.pnl_sol), 0) AS unrealized_pnl
+                       FROM bot_accounts AS a
+                       LEFT JOIN positions AS p
+                         ON p.telegram_user_id = a.telegram_user_id
+                       WHERE a.telegram_user_id = $1
+                       GROUP BY a.telegram_user_id, a.balance_sol""",
+                    user_id,
+                )
+                cash_balance = float(row["account_balance_sol"]) if row else 0.0
+                positions_value = float(row["positions_value"]) if row else 0.0
+                unrealized_pnl = float(row["unrealized_pnl"]) if row else 0.0
+                positions = []
+            else:
+                # Detailed portfolio view still needs each saved position.
+                rows = await conn.fetch(
+                    """SELECT a.balance_sol AS account_balance_sol, p.*
+                       FROM bot_accounts AS a
+                       LEFT JOIN positions AS p
+                         ON p.telegram_user_id = a.telegram_user_id
+                       WHERE a.telegram_user_id = $1""",
+                    user_id,
+                )
+                cash_balance = float(rows[0]["account_balance_sol"]) if rows else 0.0
+                positions = []
+                for row in rows:
+                    position = dict(row)
+                    position.pop("account_balance_sol", None)
+                    if position.get("id") is not None:
+                        positions.append(position)
+                positions_value = sum(float(p["value_sol"]) for p in positions)
+                unrealized_pnl = sum(float(p["pnl_sol"]) for p in positions)
 
-    positions_value = sum(float(p["value_sol"]) for p in positions)
-    unrealized_pnl = sum(float(p["pnl_sol"]) for p in positions)
     return {
         "cash_balance": cash_balance,
         "positions": positions,

@@ -195,7 +195,11 @@ async def _show_wallet_setup(query) -> None:
 
 
 async def _show_wallet_panel(query, user_id: int) -> None:
-    valuation = await get_wallet_valuation(user_id, ensure_user=False)
+    valuation = await get_wallet_valuation(
+        user_id,
+        ensure_user=False,
+        summary_only=True,
+    )
     return await _edit(
         query,
         screen_wallet(
@@ -211,7 +215,11 @@ async def _show_wallet_panel(query, user_id: int) -> None:
 async def _show_main_menu(query, user_id: int) -> None:
     wallet_value = None
     if user_id in wallet_generated:
-        valuation = await get_wallet_valuation(user_id, ensure_user=False)
+        valuation = await get_wallet_valuation(
+            user_id,
+            ensure_user=False,
+            summary_only=True,
+        )
         wallet_value = valuation["total_value"]
     return await _replace_with_dashboard(query, user_id, wallet_value)
 

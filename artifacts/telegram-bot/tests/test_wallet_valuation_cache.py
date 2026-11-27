@@ -16,6 +16,9 @@ class FakeConnection:
     async def fetch(self, query, user_id):
         return self.rows
 
+    async def fetchrow(self, query, user_id):
+        return self.rows[0] if self.rows else None
+
 
 class FakeAcquire:
     def __init__(self, connection):
@@ -87,6 +90,33 @@ class WalletValuationCacheTests(IsolatedAsyncioTestCase):
             valuation = await get_wallet_valuation(123, ensure_user=False)
 
         ensure_user.assert_not_awaited()
+        self.assertEqual(valuation["total_value"], 6.5)
+
+    async def test_summary_screen_reads_aggregated_values_without_position_rows(self):
+        with (
+            patch(
+                "bot.database.ensure_bot_user",
+                new_callable=AsyncMock,
+            ) as ensure_user,
+            patch(
+                "bot.database.pool",
+                return_value=FakePool([{
+                    "account_balance_sol": 4.0,
+                    "positions_value": 2.5,
+                    "unrealized_pnl": 0.5,
+                }]),
+            ),
+        ):
+            valuation = await get_wallet_valuation(
+                123,
+                ensure_user=False,
+                summary_only=True,
+            )
+
+        ensure_user.assert_not_awaited()
+        self.assertEqual(valuation["positions"], [])
+        self.assertEqual(valuation["positions_value"], 2.5)
+        self.assertEqual(valuation["unrealized_pnl"], 0.5)
         self.assertEqual(valuation["total_value"], 6.5)
 
     async def test_explicit_live_valuation_still_refreshes_positions(self):
