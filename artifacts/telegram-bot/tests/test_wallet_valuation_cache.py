@@ -40,6 +40,28 @@ class WalletValuationCacheTests(IsolatedAsyncioTestCase):
         self.assertEqual(valuation["total_value"], 6.5)
         self.assertEqual(valuation["unrealized_pnl"], 0.5)
 
+    async def test_known_user_valuation_skips_redundant_account_setup(self):
+        with (
+            patch(
+                "bot.database.ensure_bot_user",
+                new_callable=AsyncMock,
+            ) as ensure_user,
+            patch(
+                "bot.database.get_positions",
+                new_callable=AsyncMock,
+                return_value=POSITIONS,
+            ),
+            patch(
+                "bot.database.get_user_balance",
+                new_callable=AsyncMock,
+                return_value=4.0,
+            ),
+        ):
+            valuation = await get_wallet_valuation(123, ensure_user=False)
+
+        ensure_user.assert_not_awaited()
+        self.assertEqual(valuation["total_value"], 6.5)
+
     async def test_explicit_live_valuation_still_refreshes_positions(self):
         with (
             patch(

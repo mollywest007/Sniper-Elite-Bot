@@ -1114,9 +1114,10 @@ async def get_wallet_valuation(
     user_id: int,
     *,
     refresh_positions: bool = False,
+    ensure_user: bool = True,
 ) -> dict[str, Any]:
     """Return the latest stored valuation; live refresh is optional."""
-    if not refresh_positions:
+    if ensure_user and not refresh_positions:
         # Wallet screens read two existing records. Ensure the account once,
         # rather than racing duplicate ensure queries from both readers.
         await ensure_bot_user(user_id)
