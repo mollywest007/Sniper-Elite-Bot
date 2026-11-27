@@ -25,7 +25,7 @@ from ..keyboards import (
     kb_back, kb_sniper, kb_wallet, kb_wallet_setup, kb_deposit, kb_sniper_edit,
     kb_alerts, btn, kb,
 )
-from ..dashboard import send_dashboard
+from ..dashboard import cache_dashboard_file_id, send_dashboard
 from ..screens import (
     screen_wallet, screen_wallet_setup, screen_deposit,
     screen_sniper_panel, screen_sniper_edit,
@@ -90,6 +90,8 @@ async def _edit(query, text: str, markup: InlineKeyboardMarkup):
     message = query.message
     if not message:
         return
+
+    cache_dashboard_file_id(message)
 
     try:
         if (

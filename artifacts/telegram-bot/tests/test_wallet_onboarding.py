@@ -176,6 +176,17 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         self.assertEqual(media.media, "existing-home-photo")
         message.chat.send_photo.assert_not_awaited()
 
+    async def test_replacing_home_screen_caches_photo_before_return_navigation(self):
+        message = FakeMessage()
+        message.photo = [SimpleNamespace(file_id="existing-home-photo")]
+        message.caption = "*Main Menu*"
+        query = SimpleNamespace(message=message, from_user=SimpleNamespace(id=self.user_id))
+
+        await _edit(query, "Wallet", kb_main(self.user_id))
+
+        self.assertEqual(dashboard._DASHBOARD_FILE_ID, "existing-home-photo")
+        message.chat.send_photo.assert_not_awaited()
+
     async def test_dashboard_network_error_uses_fast_text_fallback(self):
         message = FakeMessage()
         message.chat.send_photo.side_effect = NetworkError(

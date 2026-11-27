@@ -19,6 +19,15 @@ _DASHBOARD_MEDIA_COOLDOWN_SECONDS = 30.0
 _DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS = 3.0
 
 
+def cache_dashboard_file_id(message) -> None:
+    """Keep Telegram's reusable photo ID before navigation replaces the home screen."""
+    global _DASHBOARD_FILE_ID
+    caption = (getattr(message, "caption", None) or "").lstrip("*")
+    photos = getattr(message, "photo", None)
+    if caption.startswith("Main Menu") and photos:
+        _DASHBOARD_FILE_ID = photos[-1].file_id
+
+
 async def _send_dashboard_photo(message, caption: str, markup):
     global _DASHBOARD_FILE_ID
     options = {
@@ -113,13 +122,9 @@ async def send_dashboard(
     markup = kb_main(user_id)
     sent = None
 
-    if edit_existing and getattr(message, "photo", None):
-        caption = (getattr(message, "caption", None) or "").lstrip("*")
-        photos = getattr(message, "photo", None)
-        if caption.startswith("Main Menu") and photos:
-            # Recover the cached Telegram file ID from the existing dashboard
-            # after a process restart instead of uploading the image again.
-            _DASHBOARD_FILE_ID = photos[-1].file_id
+    # Recover the cache before either editing this dashboard or replacing it
+    # with another screen, so returning home never needs a fresh upload.
+    cache_dashboard_file_id(message)
 
     if (
         edit_existing
