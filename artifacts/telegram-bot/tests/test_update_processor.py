@@ -59,6 +59,7 @@ class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
         first_started = asyncio.Event()
         release_first = asyncio.Event()
         second_acknowledged = asyncio.Event()
+        finish_second_ack = asyncio.Event()
         second_action_started = asyncio.Event()
 
         async def first_action():
@@ -67,6 +68,7 @@ class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
 
         async def acknowledge_second(**kwargs):
             second_acknowledged.set()
+            await finish_second_ack.wait()
 
         async def second_action():
             second_action_started.set()
@@ -90,6 +92,9 @@ class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
         await asyncio.wait_for(second_acknowledged.wait(), timeout=0.5)
         self.assertFalse(second_action_started.is_set())
         release_first.set()
+        await asyncio.wait_for(second_action_started.wait(), timeout=0.5)
+        self.assertFalse(finish_second_ack.is_set())
+        finish_second_ack.set()
         await asyncio.gather(first, second)
         self.assertTrue(second_action_started.is_set())
         await processor.shutdown()

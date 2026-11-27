@@ -23,6 +23,29 @@ def consume_callback_ack(callback_id: str) -> bool:
     return True
 
 
+async def _answer_callback(query, callback_id: str) -> None:
+    """Acknowledge taps without putting the screen update behind network RTT."""
+    try:
+        await query.answer(
+            connect_timeout=0.4,
+            read_timeout=0.5,
+            write_timeout=0.5,
+            pool_timeout=0.25,
+        )
+    except TelegramError as exc:
+        logger.warning(
+            "Telegram callback acknowledgement failed in background "
+            "(callback=%s): %s",
+            callback_id,
+            exc,
+        )
+    except Exception:
+        logger.exception(
+            "Unexpected callback acknowledgement failure (callback=%s)",
+            callback_id,
+        )
+
+
 @dataclass
 class _UserLock:
     lock: asyncio.Lock
@@ -57,22 +80,15 @@ class PerUserUpdateProcessor(BaseUpdateProcessor):
             # not be allowed to overwrite the screen the user is navigating to.
             invalidate_token_lookup(user_id)
         if query and username not in BLOCKED_TELEGRAM_USERNAMES:
-            try:
-                await query.answer(
-                    connect_timeout=0.4,
-                    read_timeout=0.5,
-                    write_timeout=0.5,
-                    pool_timeout=0.25,
-                )
-                callback_id = getattr(query, "id", None)
-                if callback_id:
-                    _ACKNOWLEDGED_CALLBACK_IDS.add(callback_id)
-                    if len(_ACKNOWLEDGED_CALLBACK_IDS) > _MAX_ACKNOWLEDGED_CALLBACK_IDS:
-                        _ACKNOWLEDGED_CALLBACK_IDS.pop()
-            except TelegramError as exc:
-                # The handler retries acknowledgement after it reaches its
-                # ordered turn; keep processing even during transient outages.
-                logger.debug("Early callback acknowledgement failed: %s", exc)
+            callback_id = getattr(query, "id", None)
+            if callback_id:
+                _ACKNOWLEDGED_CALLBACK_IDS.add(callback_id)
+                if len(_ACKNOWLEDGED_CALLBACK_IDS) > _MAX_ACKNOWLEDGED_CALLBACK_IDS:
+                    _ACKNOWLEDGED_CALLBACK_IDS.pop()
+                # Run the answer request concurrently with the handler. The
+                # user gets the screen update as soon as its DB/API work ends,
+                # instead of waiting for two sequential Telegram round trips.
+                asyncio.create_task(_answer_callback(query, callback_id))
 
         try:
             if not isinstance(user_id, int):
