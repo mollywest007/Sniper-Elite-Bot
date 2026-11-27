@@ -117,13 +117,18 @@ async def post_init(app: Application) -> None:
     from bot.state import wallet_generated
     await init_pool()
     await seed()
+    logger.info("SERVICE CONNECTION ESTABLISHED: database initialization and seed completed")
     persisted = await load_wallet_generated_users()
     wallet_generated.update(persisted)
     app.bot_data["metadata_sync_task"] = asyncio.create_task(
         _sync_bot_metadata(app.bot),
         name="telegram-metadata-sync",
     )
-    logger.info("Bot initialized — polling started (%d wallet(s) already generated)", len(persisted))
+    logger.info(
+        "BOT FULLY OPERATIONAL: Telegram API initialized; ready to poll "
+        "(%d wallet(s) already generated)",
+        len(persisted),
+    )
 
 
 async def post_shutdown(app: Application) -> None:
@@ -198,11 +203,11 @@ def main() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            app = build_application()
             if startup_attempt == 1:
-                logger.info("Starting Phase Snipe bot...")
+                logger.info("BOT INITIALIZATION STARTED")
             else:
-                logger.debug("Retrying Phase Snipe bot startup")
+                logger.info("Retrying bot initialization (attempt %d)", startup_attempt)
+            app = build_application()
             app.run_polling(
                 allowed_updates=Update.ALL_TYPES,
                 drop_pending_updates=False,

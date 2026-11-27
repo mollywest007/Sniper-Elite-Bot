@@ -10,6 +10,14 @@ UV_BIN="$(command -v uv 2>/dev/null || true)"
 PYTHON_BIN="$ROOT_DIR/.pythonlibs/bin/python"
 SETSID_BIN="$(command -v setsid 2>/dev/null || true)"
 
+if [[ "${1:-}" == "--background" ]]; then
+  mkdir -p "$(dirname -- "$LOG_FILE")"
+  exec >>"$LOG_FILE" 2>&1
+fi
+
+printf '%s STARTUP COMMAND EXECUTED (mode=%s)\n' \
+  "$(date --iso-8601=seconds)" "${1:-workflow}"
+
 if [[ -z "$UV_BIN" ]]; then
   for candidate in /nix/store/*-uv-*/bin/uv; do
     if [[ -x "$candidate" ]]; then
@@ -34,21 +42,24 @@ fi
 
 for required_env in TELEGRAM_BOT_TOKEN DATABASE_URL; do
   if [[ -z "${!required_env:-}" ]]; then
-    echo "Required environment setting $required_env is missing; Telegram bot startup aborted." >&2
+    echo "STARTUP FAILED: required environment setting $required_env is missing; Telegram bot startup aborted." >&2
     exit 78
   fi
 done
+
+printf '%s ENVIRONMENT CHECK PASSED (required settings present; Python selector=%s)\n' \
+  "$(date --iso-8601=seconds)" "$PYTHON_SELECTOR"
 
 if [[ "${1:-}" == "--background" ]]; then
   if [[ -z "$SETSID_BIN" && -x /usr/bin/setsid ]]; then
     SETSID_BIN="/usr/bin/setsid"
   fi
   if [[ -z "$SETSID_BIN" ]]; then
-    echo "Could not find setsid; workspace boot cannot detach the Telegram worker." >&2
+    echo "STARTUP FAILED: could not find setsid; workspace boot cannot detach the Telegram worker." >&2
     exit 127
   fi
-  mkdir -p "$(dirname -- "$LOG_FILE")"
-  echo "Workspace boot launching Telegram worker; startup log: $LOG_FILE"
+  printf '%s Workspace boot launching Telegram worker; startup log: %s\n' \
+    "$(date --iso-8601=seconds)" "$LOG_FILE"
   "$SETSID_BIN" -f bash "$SCRIPT_PATH" --supervised >>"$LOG_FILE" 2>&1 </dev/null
   exit $?
 fi
@@ -66,6 +77,9 @@ flock -n -E 99 "$LOCK_FILE" bash -c '
   root_dir="$2"
   python_selector="$3"
   cd "$root_dir/artifacts/telegram-bot" || exit 1
+
+  printf "%s BOT INITIALIZATION STARTED (entrypoint=%s/artifacts/telegram-bot/main.py)\n" \
+    "$(date --iso-8601=seconds)" "$root_dir"
 
   restart_delay=2
   while true; do
