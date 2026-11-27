@@ -43,6 +43,7 @@ from ..pnl_card import build_pnl_caption, render_pnl_card
 from ..solana import WalletTransferError, send_sol_transfer
 from ..config import BOT_WALLET_ADDRESS
 from ..logger import logger
+from ..update_processor import consume_callback_ack
 
 
 def _can_process_after_expired_ack(callback_data: str) -> bool:
@@ -535,39 +536,40 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
         getattr(update.effective_user, "id", "unknown"),
         query.data or "<empty>",
     )
-    try:
-        await query.answer(
-            connect_timeout=0.4,
-            read_timeout=0.5,
-            write_timeout=0.5,
-            pool_timeout=0.25,
-        )
-    except BadRequest as e:
-        error = str(e).lower()
-        if "query is too old" in error or "query id is invalid" in error:
-            callback_data = query.data or ""
-            if _can_process_after_expired_ack(callback_data):
-                logger.warning(
-                    "Telegram callback acknowledgement expired; processing safe navigation: "
-                    "user=%s data=%s",
-                    getattr(update.effective_user, "id", "unknown"),
-                    callback_data,
-                )
-            else:
-                logger.info(
-                    "Ignoring expired Telegram action to avoid replay: user=%s data=%s",
-                    getattr(update.effective_user, "id", "unknown"),
-                    callback_data or "<empty>",
-                )
-                return
-        raise
-    except NetworkError as e:
-        logger.warning(
-            "Could not acknowledge callback; continuing action: user=%s data=%s error=%s",
-            getattr(update.effective_user, "id", "unknown"),
-            query.data or "<empty>",
-            e,
-        )
+    if not consume_callback_ack(getattr(query, "id", "")):
+        try:
+            await query.answer(
+                connect_timeout=0.4,
+                read_timeout=0.5,
+                write_timeout=0.5,
+                pool_timeout=0.25,
+            )
+        except BadRequest as e:
+            error = str(e).lower()
+            if "query is too old" in error or "query id is invalid" in error:
+                callback_data = query.data or ""
+                if _can_process_after_expired_ack(callback_data):
+                    logger.warning(
+                        "Telegram callback acknowledgement expired; processing safe navigation: "
+                        "user=%s data=%s",
+                        getattr(update.effective_user, "id", "unknown"),
+                        callback_data,
+                    )
+                else:
+                    logger.info(
+                        "Ignoring expired Telegram action to avoid replay: user=%s data=%s",
+                        getattr(update.effective_user, "id", "unknown"),
+                        callback_data or "<empty>",
+                    )
+                    return
+            raise
+        except NetworkError as e:
+            logger.warning(
+                "Could not acknowledge callback; continuing action: user=%s data=%s error=%s",
+                getattr(update.effective_user, "id", "unknown"),
+                query.data or "<empty>",
+                e,
+            )
 
     user = update.effective_user
     if not user:

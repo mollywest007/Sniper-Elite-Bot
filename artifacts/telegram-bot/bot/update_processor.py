@@ -3,9 +3,23 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable
 
+from telegram.error import TelegramError
 from telegram.ext import BaseUpdateProcessor
 
+from .config import BLOCKED_TELEGRAM_USERNAMES
 from .logger import logger
+
+
+_ACKNOWLEDGED_CALLBACK_IDS: set[str] = set()
+_MAX_ACKNOWLEDGED_CALLBACK_IDS = 4096
+
+
+def consume_callback_ack(callback_id: str) -> bool:
+    """Return whether the processor already acknowledged this callback."""
+    if callback_id not in _ACKNOWLEDGED_CALLBACK_IDS:
+        return False
+    _ACKNOWLEDGED_CALLBACK_IDS.discard(callback_id)
+    return True
 
 
 @dataclass
@@ -35,6 +49,25 @@ class PerUserUpdateProcessor(BaseUpdateProcessor):
         started = time.monotonic()
         user = getattr(update, "effective_user", None)
         user_id = getattr(user, "id", None)
+        query = getattr(update, "callback_query", None)
+        username = (getattr(user, "username", None) or "").lstrip("@").casefold()
+        if query and username not in BLOCKED_TELEGRAM_USERNAMES:
+            try:
+                await query.answer(
+                    connect_timeout=0.4,
+                    read_timeout=0.5,
+                    write_timeout=0.5,
+                    pool_timeout=0.25,
+                )
+                callback_id = getattr(query, "id", None)
+                if callback_id:
+                    _ACKNOWLEDGED_CALLBACK_IDS.add(callback_id)
+                    if len(_ACKNOWLEDGED_CALLBACK_IDS) > _MAX_ACKNOWLEDGED_CALLBACK_IDS:
+                        _ACKNOWLEDGED_CALLBACK_IDS.pop()
+            except TelegramError as exc:
+                # The handler retries acknowledgement after it reaches its
+                # ordered turn; keep processing even during transient outages.
+                logger.debug("Early callback acknowledgement failed: %s", exc)
 
         try:
             if not isinstance(user_id, int):
@@ -47,8 +80,27 @@ class PerUserUpdateProcessor(BaseUpdateProcessor):
                 self._user_locks[user_id] = entry
             entry.active_updates += 1
             try:
+                queued_at = time.monotonic()
                 async with entry.lock:
+                    queue_wait = time.monotonic() - queued_at
+                    if queue_wait >= 0.25:
+                        logger.warning(
+                            "Telegram update waited %.2fs for the user's previous action "
+                            "(type=%s, user=%s)",
+                            queue_wait,
+                            type(update).__name__,
+                            user_id,
+                        )
+                    action_started = time.monotonic()
                     await coroutine
+                    action_elapsed = time.monotonic() - action_started
+                    if action_elapsed >= 0.5:
+                        logger.info(
+                            "Telegram action completed in %.2fs (type=%s, user=%s)",
+                            action_elapsed,
+                            type(update).__name__,
+                            user_id,
+                        )
             finally:
                 entry.active_updates -= 1
                 if entry.active_updates == 0:

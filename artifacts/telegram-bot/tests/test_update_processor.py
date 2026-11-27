@@ -53,3 +53,43 @@ class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
 
         self.assertLess(events.index("first-end"), events.index("same-user-second"))
         await processor.shutdown()
+
+    async def test_callback_is_acknowledged_before_waiting_for_same_user_action(self):
+        processor = PerUserUpdateProcessor(max_concurrent_updates=4)
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+        second_acknowledged = asyncio.Event()
+        second_action_started = asyncio.Event()
+
+        async def first_action():
+            first_started.set()
+            await release_first.wait()
+
+        async def acknowledge_second(**kwargs):
+            second_acknowledged.set()
+
+        async def second_action():
+            second_action_started.set()
+
+        first_update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=1, username="allowed_user"),
+            callback_query=None,
+        )
+        first = asyncio.create_task(processor.process_update(first_update, first_action()))
+        await first_started.wait()
+
+        second_update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=1, username="allowed_user"),
+            callback_query=SimpleNamespace(
+                id="callback-2",
+                answer=acknowledge_second,
+            ),
+        )
+        second = asyncio.create_task(processor.process_update(second_update, second_action()))
+
+        await asyncio.wait_for(second_acknowledged.wait(), timeout=0.5)
+        self.assertFalse(second_action_started.is_set())
+        release_first.set()
+        await asyncio.gather(first, second)
+        self.assertTrue(second_action_started.is_set())
+        await processor.shutdown()
