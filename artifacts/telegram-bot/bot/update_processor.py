@@ -25,13 +25,23 @@ def consume_callback_ack(callback_id: str) -> bool:
 
 async def _answer_callback(query, callback_id: str) -> None:
     """Acknowledge taps without putting the screen update behind network RTT."""
+    message = {
+        "menu:home": "Opening dashboard…",
+        "menu:refresh": "Refreshing dashboard…",
+        "wallet:panel": "Opening wallet…",
+        "wallet:refresh": "Refreshing wallet…",
+        "withdraw:start": "Opening withdrawal…",
+    }.get(getattr(query, "data", None))
     try:
-        await query.answer(
-            connect_timeout=0.4,
-            read_timeout=0.5,
-            write_timeout=0.5,
-            pool_timeout=0.25,
-        )
+        options = {
+            "connect_timeout": 0.4,
+            "read_timeout": 0.5,
+            "write_timeout": 0.5,
+            "pool_timeout": 0.25,
+        }
+        if message:
+            options["text"] = message
+        await query.answer(**options)
     except TelegramError as exc:
         logger.warning(
             "Telegram callback acknowledgement failed in background "

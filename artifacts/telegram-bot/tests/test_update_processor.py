@@ -61,12 +61,14 @@ class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
         second_acknowledged = asyncio.Event()
         finish_second_ack = asyncio.Event()
         second_action_started = asyncio.Event()
+        acknowledgement_options = {}
 
         async def first_action():
             first_started.set()
             await release_first.wait()
 
         async def acknowledge_second(**kwargs):
+            acknowledgement_options.update(kwargs)
             second_acknowledged.set()
             await finish_second_ack.wait()
 
@@ -84,12 +86,14 @@ class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
             effective_user=SimpleNamespace(id=1, username="allowed_user"),
             callback_query=SimpleNamespace(
                 id="callback-2",
+                data="wallet:panel",
                 answer=acknowledge_second,
             ),
         )
         second = asyncio.create_task(processor.process_update(second_update, second_action()))
 
         await asyncio.wait_for(second_acknowledged.wait(), timeout=0.5)
+        self.assertEqual(acknowledgement_options.get("text"), "Opening wallet…")
         self.assertFalse(second_action_started.is_set())
         release_first.set()
         await asyncio.wait_for(second_action_started.wait(), timeout=0.5)
