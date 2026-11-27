@@ -28,7 +28,7 @@ from ..state import (
     registered_users, pending_flows,
     active_photo_screens, is_rate_limited, get_sniper_config, tracked_wallet_address,
     alert_subscribers, wallet_generated, active_screen_messages,
-    remember_active_screen,
+    remember_active_screen, start_token_lookup, is_current_token_lookup,
 )
 from ..logger import logger
 
@@ -103,7 +103,8 @@ async def _show_token_buy_panel(
     message,
     user_id: int,
     contract_address: str,
-) -> None:
+) -> asyncio.Task:
+    generation = start_token_lookup(user_id)
     previous_panel = None
     if user_id in active_photo_screens:
         previous_panel = active_screen_messages.pop(user_id, None)
@@ -116,13 +117,52 @@ async def _show_token_buy_panel(
         "This lookup does not place a trade.",
         kb([btn("◀️ Dashboard", "menu:home")]),
     )
-    await asyncio.gather(
-        _delete_active_screen(ctx, previous_panel),
-        _delete_user_input(message),
-    )
+    # These cleanups and the live API lookup should not keep the user's update
+    # queue occupied. A button tap can then navigate immediately while lookup
+    # continues in the background.
+    asyncio.create_task(_delete_active_screen(ctx, previous_panel))
+    asyncio.create_task(_delete_user_input(message))
+    application = getattr(ctx, "application", None)
+    if application and callable(getattr(application, "create_task", None)):
+        task = application.create_task(
+            _complete_token_lookup(ctx, message, user_id, contract_address, generation)
+        )
+    else:
+        task = asyncio.create_task(
+            _complete_token_lookup(ctx, message, user_id, contract_address, generation)
+        )
+    return task
 
+
+async def _complete_token_lookup(
+    ctx: ContextTypes.DEFAULT_TYPE,
+    message,
+    user_id: int,
+    contract_address: str,
+    generation: int,
+) -> None:
     from ..market import fetch_token_market
-    market = await fetch_token_market(contract_address)
+
+    try:
+        market = await fetch_token_market(contract_address)
+    except Exception as exc:
+        logger.warning("Live token lookup failed for user %s: %s", user_id, exc)
+        if is_current_token_lookup(user_id, generation):
+            await _show_current_buy_panel(
+                ctx,
+                message,
+                user_id,
+                "Live market data is temporarily unavailable. No trade was placed; "
+                "please try the address again.",
+                kb(
+                    [btn("Search Again", "search:token")],
+                    [btn("◀️ Dashboard", "menu:home")],
+                ),
+            )
+        return
+    if not is_current_token_lookup(user_id, generation):
+        logger.info("Discarded stale token lookup result for user %s", user_id)
+        return
     if not market:
         await _show_current_buy_panel(
             ctx,

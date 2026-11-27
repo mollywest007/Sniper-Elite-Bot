@@ -90,9 +90,10 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             new_callable=AsyncMock,
             return_value=market_data(),
         ):
-            await _show_token_buy_panel(
+            lookup_task = await _show_token_buy_panel(
                 ctx, message, self.user_id, CONTRACT_ADDRESS
             )
+            await lookup_task
 
         message.delete.assert_awaited_once()
         bot.send_message.assert_awaited_once()
@@ -133,9 +134,10 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             new_callable=AsyncMock,
             return_value=market_data(),
         ):
-            await _show_token_buy_panel(
+            lookup_task = await _show_token_buy_panel(
                 ctx, message, self.user_id, CONTRACT_ADDRESS
             )
+            await lookup_task
 
         message.delete.assert_awaited_once()
         self.assertEqual(bot.edit_message_text.await_count, 2)
@@ -169,12 +171,13 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             new_callable=AsyncMock,
             return_value=market_data(),
         ):
-            await _show_token_buy_panel(
+            lookup_task = await _show_token_buy_panel(
                 SimpleNamespace(bot=bot),
                 message,
                 self.user_id,
                 CONTRACT_ADDRESS,
             )
+            await lookup_task
 
         bot.delete_message.assert_awaited_once_with(
             chat_id=message.chat_id,
@@ -185,6 +188,38 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             markup.inline_keyboard[-1][0].callback_data,
             "menu:home",
         )
+
+    async def test_lookup_runs_in_background_and_stale_results_are_ignored(self):
+        message = FakeMessage()
+        bot = SimpleNamespace(
+            send_message=AsyncMock(
+                return_value=SimpleNamespace(chat_id=456, message_id=789)
+            ),
+            edit_message_text=AsyncMock(),
+        )
+        lookup_started = asyncio.Event()
+        finish_lookup = asyncio.Event()
+
+        async def slow_lookup(*args, **kwargs):
+            lookup_started.set()
+            await finish_lookup.wait()
+            return market_data()
+
+        with patch("bot.market.fetch_token_market", side_effect=slow_lookup):
+            lookup_task = await _show_token_buy_panel(
+                SimpleNamespace(bot=bot), message, self.user_id, CONTRACT_ADDRESS
+            )
+            await asyncio.wait_for(lookup_started.wait(), timeout=0.5)
+            self.assertTrue(lookup_task)
+            self.assertEqual(bot.send_message.await_count, 1)
+
+            from bot.state import invalidate_token_lookup
+            invalidate_token_lookup(self.user_id)
+            finish_lookup.set()
+            await lookup_task
+
+        # The delayed response must not replace the user's newer screen.
+        self.assertEqual(bot.edit_message_text.await_count, 0)
 
     async def test_pasting_ca_shows_panel_even_when_auto_sniping_is_active(self):
         message = FakeMessage()

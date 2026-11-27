@@ -30,6 +30,23 @@ def remember_active_screen(user_id: int, message: Any) -> None:
 tracked_wallet_address: dict[int, str] = {}
 # last known SOL balance per tracked address
 last_known_tracked_balance: dict[str, float] = {}
+token_lookup_generations: dict[int, int] = {}
+
+
+def start_token_lookup(user_id: int) -> int:
+    """Start a lookup and return its generation so stale results can be ignored."""
+    generation = token_lookup_generations.get(user_id, 0) + 1
+    token_lookup_generations[user_id] = generation
+    return generation
+
+
+def invalidate_token_lookup(user_id: int) -> None:
+    """Prevent an older token lookup from overwriting a newer user action."""
+    token_lookup_generations[user_id] = token_lookup_generations.get(user_id, 0) + 1
+
+
+def is_current_token_lookup(user_id: int, generation: int) -> bool:
+    return token_lookup_generations.get(user_id) == generation
 
 
 def is_rate_limited(user_id: int, cooldown_ms: int = 300) -> bool:

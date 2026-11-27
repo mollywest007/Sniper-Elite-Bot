@@ -8,6 +8,7 @@ from telegram.ext import BaseUpdateProcessor
 
 from .config import BLOCKED_TELEGRAM_USERNAMES
 from .logger import logger
+from .state import invalidate_token_lookup
 
 
 _ACKNOWLEDGED_CALLBACK_IDS: set[str] = set()
@@ -51,6 +52,10 @@ class PerUserUpdateProcessor(BaseUpdateProcessor):
         user_id = getattr(user, "id", None)
         query = getattr(update, "callback_query", None)
         username = (getattr(user, "username", None) or "").lstrip("@").casefold()
+        if isinstance(user_id, int):
+            # A newer message/button tap means any older token lookup should
+            # not be allowed to overwrite the screen the user is navigating to.
+            invalidate_token_lookup(user_id)
         if query and username not in BLOCKED_TELEGRAM_USERNAMES:
             try:
                 await query.answer(
