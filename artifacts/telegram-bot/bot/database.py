@@ -1118,17 +1118,34 @@ async def get_wallet_valuation(
 ) -> dict[str, Any]:
     """Return the latest stored valuation; live refresh is optional."""
     if ensure_user and not refresh_positions:
-        # Wallet screens read two existing records. Ensure the account once,
-        # rather than racing duplicate ensure queries from both readers.
         await ensure_bot_user(user_id)
-    positions, cash_balance = await asyncio.gather(
-        (
-            refresh_user_positions(user_id)
-            if refresh_positions
-            else get_positions(user_id, ensure=False)
-        ),
-        get_user_balance(user_id, ensure=False),
-    )
+
+    if refresh_positions:
+        positions, cash_balance = await asyncio.gather(
+            refresh_user_positions(user_id),
+            get_user_balance(user_id, ensure=False),
+        )
+    else:
+        # For common wallet/menu screens, read cash and saved position values
+        # in one database round trip. Live quotes remain exclusive to explicit
+        # refreshes and trade decisions.
+        async with pool().acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT a.balance_sol AS account_balance_sol, p.*
+                   FROM bot_accounts AS a
+                   LEFT JOIN positions AS p
+                     ON p.telegram_user_id = a.telegram_user_id
+                   WHERE a.telegram_user_id = $1""",
+                user_id,
+            )
+        cash_balance = float(rows[0]["account_balance_sol"]) if rows else 0.0
+        positions = []
+        for row in rows:
+            position = dict(row)
+            position.pop("account_balance_sol", None)
+            if position.get("id") is not None:
+                positions.append(position)
+
     positions_value = sum(float(p["value_sol"]) for p in positions)
     unrealized_pnl = sum(float(p["pnl_sol"]) for p in positions)
     return {
