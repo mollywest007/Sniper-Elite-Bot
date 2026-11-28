@@ -2,7 +2,7 @@ modules = ["nodejs-20", "python-3.11"]
 onBoot = "bash scripts/start-telegram-bot.sh --background"
 
 [workflows]
-runButton = "Telegram Bot"
+runButton = "Project"
 
 [[workflows.workflow]]
 name = "Project"
