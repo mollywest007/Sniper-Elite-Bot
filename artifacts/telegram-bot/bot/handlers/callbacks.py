@@ -399,7 +399,7 @@ async def _show_position_tracker(query, user_id: int, position_id: int):
             else " · threshold reached\n"
         )
         + f"Auto-sell  `{'ON' if auto_sell else 'OFF'}`\n\n"
-        "_Live market quote; displayed P/L is an estimate, not guaranteed proceeds._"
+        "Live market quote; displayed P/L is an estimate, not guaranteed proceeds."
     )
     return await _edit(query, text, markup)
 
