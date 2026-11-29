@@ -1,10 +1,10 @@
 ---
 name: Telegram startup lifecycle
-description: Replit workspace boot hooks, managed workflows, and always-on hosting for this bot.
+description: User wants the Telegram bot to restart on workspace boot, not run 24/7.
 ---
 
-Use the managed Telegram Bot workflow for interactive workspace sessions and a published VM deployment for continuous operation independent of the workspace. Do not rely on `onBoot` to host a long-running bot: it is intended for short environment setup actions, and detached child processes may not survive after the hook exits.
+The user's requested scope is workspace-only: when the Replit environment boots after reopening the project, launch the Telegram bot automatically. Do not publish or set up continuous 24/7 hosting unless explicitly asked. Keep the `.replit` workspace boot hook configured to call the existing launcher with its background/supervised mode; keep the Run button pointed at the managed Telegram Bot workflow.
 
-**Why:** The bot launcher can pass startup checks and initialize successfully when run by the managed workflow, while a detached child launched from a short-lived command can disappear as its parent execution ends.
+**Why:** The user explicitly rejected always-on hosting and wants the prior workspace-reopen behavior restored.
 
-**How to apply:** For workspace use, start the configured Telegram Bot workflow. For operation without opening the workspace or pressing Run, publish the existing VM deployment configuration.
+**How to apply:** Preserve the existing bot and database. Validate the exact `onBoot` command and secret availability; do not claim a full close/reopen test unless the Replit workspace lifecycle was actually exercised.

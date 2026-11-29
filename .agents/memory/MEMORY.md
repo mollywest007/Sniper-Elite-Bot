@@ -10,4 +10,4 @@
 - [Telegram screen navigation](telegram-screen-navigation.md) — first-time users land on the main menu; wallet details open only when selected.
 - [Telegram polling ownership](telegram-polling-ownership.md) — only one bot runtime may use the token; stale legacy deployments cause polling conflicts and inconsistent state.
 - [Telegram update filters](telegram-update-filters.md) — explicitly request callback updates when polling; Telegram can retain the prior webhook's allowed-update filter.
-- [Telegram startup lifecycle](telegram-startup-lifecycle.md) — keep the bot in a managed workflow or VM deployment; detached long-running children from `onBoot` may be terminated.
+- [Telegram startup lifecycle](telegram-startup-lifecycle.md) — this bot should restart on workspace boot, not run 24/7; preserve the workspace-scoped startup hook.
