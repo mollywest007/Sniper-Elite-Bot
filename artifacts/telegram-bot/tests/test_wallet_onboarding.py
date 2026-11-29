@@ -125,6 +125,36 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
             "wallet:show",
         )
 
+    async def test_dashboard_refresh_edits_existing_photo_instead_of_resending(self):
+        message = FakeMessage()
+        message.photo = [SimpleNamespace(file_id="current-dashboard")]
+        message.caption = "*Main Menu*"
+        dashboard._DASHBOARD_FILE_ID = "current-dashboard"
+        query = SimpleNamespace(
+            data="menu:refresh",
+            message=message,
+            from_user=SimpleNamespace(id=self.user_id),
+            answer=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=self.user_id),
+        )
+
+        with (
+            patch("bot.handlers.callbacks.is_rate_limited", return_value=False),
+            patch(
+                "bot.handlers.callbacks._touch_user_in_background",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await handle_callback(update, SimpleNamespace())
+            await asyncio.sleep(0)
+
+        message.edit_media.assert_awaited_once()
+        message.chat.send_photo.assert_not_awaited()
+        message.delete.assert_not_awaited()
+
     async def test_dashboard_reuses_telegram_file_id(self):
         message = FakeMessage()
 
