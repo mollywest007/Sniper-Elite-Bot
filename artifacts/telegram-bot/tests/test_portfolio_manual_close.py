@@ -153,12 +153,8 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
         self.assertIn("TP  `+50.00%`", text)
         self.assertIn("SL  `-20.00%`", text)
         self.assertIn("30.00 pp away", text)
-        self.assertTrue(
-            text.endswith(
-                "\n\nLive market quote; displayed P/L is an estimate, "
-                "not guaranteed proceeds."
-            )
-        )
+        self.assertTrue(text.endswith("Auto-sell  `ON`"))
+        self.assertNotIn("Live market quote", text)
         self.assertEqual(
             markup.inline_keyboard[0][0].callback_data,
             f"portfolio:refresh:{POSITION_ID}",
