@@ -1059,9 +1059,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
                 f"Est. proceeds  `{f_sol(proceeds_sol)} SOL`\n"
                 f"Est. P/L       `{pnl_sign}{f_sol(pnl_sol)} SOL "
                 f"({pnl_sign}{pnl_percent:.2f}%)`\n\n"
-                "This closes the position in your bot portfolio and credits "
-                "the estimated SOL shown. It does *not* send an on-chain sell "
-                "transaction; the final quote may change.",
+                "Bot portfolio only; no on-chain sell.",
                 kb(
                     [btn("Confirm Close", f"portfolio:confirm-close:{position_id}")],
                     [btn("Cancel", "portfolio")],

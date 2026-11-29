@@ -178,7 +178,8 @@ class ManualPortfolioCloseTests(IsolatedAsyncioTestCase):
 
         self.assertIn("Confirm Manual Close", text)
         self.assertIn("0.012 SOL", text)
-        self.assertIn("does *not* send an on-chain sell transaction", text)
+        self.assertIn("Bot portfolio only; no on-chain sell.", text)
+        self.assertNotIn("final quote may change", text)
         self.assertEqual(
             markup.inline_keyboard[0][0].callback_data,
             f"portfolio:confirm-close:{POSITION_ID}",
