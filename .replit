@@ -1,16 +1,7 @@
 modules = ["nodejs-20", "python-3.11"]
 
 [workflows]
-runButton = "Project"
-
-[[workflows.workflow]]
-name = "Project"
-mode = "parallel"
-author = "agent"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "Telegram Bot"
+runButton = "Telegram Bot"
 
 [[workflows.workflow]]
 name = "Telegram Bot"
