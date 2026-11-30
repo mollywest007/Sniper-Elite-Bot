@@ -2,7 +2,7 @@ modules = ["nodejs-20", "python-3.11"]
 onBoot = "bash scripts/start-telegram-bot.sh --supervised"
 
 [workflows]
-runButton = "Project"
+runButton = "Telegram Bot"
 
 [[workflows.workflow]]
 name = "Telegram Bot"
@@ -14,29 +14,3 @@ outputType = "console"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "bash scripts/start-telegram-bot.sh"
-
-[[workflows.workflow]]
-name = "Project"
-mode = "parallel"
-author = "agent"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "Telegram Bot"
-
-[postMerge]
-path = "scripts/post-merge.sh"
-timeoutMs = 20000
-
-[nix]
-channel = "stable-25_05"
-packages = ["freetype", "lcms2", "libimagequant", "libjpeg", "libtiff", "libwebp", "libxcrypt", "openjpeg", "postgresql", "tcl", "tk", "zlib"]
-
-[userenv]
-
-[userenv.shared]
-
-[deployment]
-deploymentTarget = "vm"
-run = ["bash", "scripts/start-telegram-bot.sh"]
-build = ["uv", "sync", "--project", ".", "--python", "3.11", "--locked"]
