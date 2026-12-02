@@ -6,17 +6,26 @@ ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 SCRIPT_PATH="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 LOCK_FILE="${TMPDIR:-/tmp}/phase-snipe-telegram-bot.lock"
 LOG_FILE="${TMPDIR:-/tmp}/phase-snipe-telegram-bot.log"
+STARTUP_LOG="$ROOT_DIR/generated-artifacts/telegram-startup.log"
 UV_BIN="$(command -v uv 2>/dev/null || true)"
 PYTHON_BIN="$ROOT_DIR/.pythonlibs/bin/python"
 SETSID_BIN="$(command -v setsid 2>/dev/null || true)"
+
+mkdir -p "$(dirname -- "$STARTUP_LOG")" 2>/dev/null || true
+
+startup_log() {
+  local line
+  line="$(date --iso-8601=seconds) $*"
+  printf '%s\n' "$line"
+  printf '%s\n' "$line" >>"$STARTUP_LOG" 2>/dev/null || true
+}
 
 if [[ "${1:-}" == "--background" ]]; then
   mkdir -p "$(dirname -- "$LOG_FILE")"
   exec >>"$LOG_FILE" 2>&1
 fi
 
-printf '%s STARTUP COMMAND EXECUTED (mode=%s)\n' \
-  "$(date --iso-8601=seconds)" "${1:-workflow}"
+startup_log "STARTUP COMMAND EXECUTED (mode=${1:-workflow})"
 
 if [[ -z "$UV_BIN" ]]; then
   for candidate in /nix/store/*-uv-*/bin/uv; do
@@ -36,36 +45,36 @@ else
 fi
 
 if [[ -z "$UV_BIN" ]]; then
-  echo "Could not find uv in the workspace PATH or Nix store." >&2
+  startup_log "STARTUP FAILED: could not find uv in the workspace PATH or Nix store"
   exit 127
 fi
 
 for required_env in TELEGRAM_BOT_TOKEN DATABASE_URL; do
   if [[ -z "${!required_env:-}" ]]; then
-    echo "STARTUP FAILED: required environment setting $required_env is missing; Telegram bot startup aborted." >&2
+    startup_log "STARTUP FAILED: required environment setting $required_env is missing; Telegram bot startup aborted"
     exit 78
   fi
 done
 
-printf '%s ENVIRONMENT CHECK PASSED (required settings present; Python selector=%s)\n' \
-  "$(date --iso-8601=seconds)" "$PYTHON_SELECTOR"
+startup_log "ENVIRONMENT CHECK PASSED (required settings present; Python selector=$PYTHON_SELECTOR)"
 
 if [[ "${1:-}" == "--background" ]]; then
   if [[ -z "$SETSID_BIN" && -x /usr/bin/setsid ]]; then
     SETSID_BIN="/usr/bin/setsid"
   fi
   if [[ -z "$SETSID_BIN" ]]; then
-    echo "STARTUP FAILED: could not find setsid; workspace boot cannot detach the Telegram worker." >&2
+    startup_log "STARTUP FAILED: could not find setsid; background worker cannot detach"
     exit 127
   fi
-  printf '%s Workspace boot launching Telegram worker; startup log: %s\n' \
-    "$(date --iso-8601=seconds)" "$LOG_FILE"
+  startup_log "BACKGROUND WORKER LAUNCHING (worker log=$LOG_FILE)"
   "$SETSID_BIN" -f bash "$SCRIPT_PATH" --supervised >>"$LOG_FILE" 2>&1 </dev/null
-  exit $?
+  status=$?
+  startup_log "BACKGROUND WORKER LAUNCH COMMAND EXITED (status=$status)"
+  exit "$status"
 fi
 
 if [[ -n "${1:-}" && "$1" != "--supervised" ]]; then
-  echo "Unknown startup mode: $1" >&2
+  startup_log "STARTUP FAILED: unknown startup mode $1"
   exit 64
 fi
 
@@ -76,14 +85,24 @@ flock -n -E 99 "$LOCK_FILE" bash -c '
   uv_bin="$1"
   root_dir="$2"
   python_selector="$3"
+  startup_log_file="$4"
   cd "$root_dir/artifacts/telegram-bot" || exit 1
 
-  printf "%s BOT INITIALIZATION STARTED (entrypoint=%s/artifacts/telegram-bot/main.py)\n" \
-    "$(date --iso-8601=seconds)" "$root_dir"
+  log_event() {
+    local line
+    line="$(date --iso-8601=seconds) $*"
+    printf "%s\n" "$line"
+    printf "%s\n" "$line" >>"$startup_log_file" 2>/dev/null || true
+  }
+
+  log_event "BOT INITIALIZATION STARTED (entrypoint=$root_dir/artifacts/telegram-bot/main.py)"
 
   restart_delay=2
+  attempt=0
   while true; do
+    attempt=$((attempt + 1))
     started_at=$SECONDS
+    log_event "BOT PROCESS STARTING (attempt=$attempt)"
     "$uv_bin" run --project "$root_dir" --python "$python_selector" --locked python main.py
     status=$?
 
@@ -91,19 +110,18 @@ flock -n -E 99 "$LOCK_FILE" bash -c '
       restart_delay=2
     fi
 
-    printf "Telegram bot process exited with status %s; restarting in %ss.\\n" \
-      "$status" "$restart_delay" >&2
+    log_event "BOT PROCESS EXITED (status=$status; restart_in=${restart_delay}s)"
     sleep "$restart_delay"
     restart_delay=$((restart_delay * 2))
     if (( restart_delay > 30 )); then
       restart_delay=30
     fi
   done
-' phase-snipe-supervisor "$UV_BIN" "$ROOT_DIR" "$PYTHON_SELECTOR"
+' phase-snipe-supervisor "$UV_BIN" "$ROOT_DIR" "$PYTHON_SELECTOR" "$STARTUP_LOG"
 status=$?
 
 if [[ $status -eq 99 ]]; then
-  echo "Telegram bot is already running."
+  startup_log "DUPLICATE START PREVENTED (another bot process holds the lock)"
   exit 0
 fi
 
