@@ -22,7 +22,7 @@ startup_log() {
 
 if [[ "${1:-}" == "--boot" ]]; then
   startup_log "REPLIT ONBOOT HOOK INVOKED"
-  exec bash "$SCRIPT_PATH" --supervised
+  set -- --supervised
 fi
 
 if [[ "${1:-}" == "--background" ]]; then
