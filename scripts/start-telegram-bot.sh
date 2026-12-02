@@ -20,6 +20,11 @@ startup_log() {
   printf '%s\n' "$line" >>"$STARTUP_LOG" 2>/dev/null || true
 }
 
+if [[ "${REPLIT_ONBOOT_HOOK:-}" == "1" ]]; then
+  startup_log "REPLIT ONBOOT HOOK INVOKED"
+  unset REPLIT_ONBOOT_HOOK
+fi
+
 if [[ "${1:-}" == "--boot" ]]; then
   startup_log "REPLIT ONBOOT HOOK INVOKED"
   set -- --supervised
