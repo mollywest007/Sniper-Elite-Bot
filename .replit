@@ -1,5 +1,5 @@
 modules = ["nodejs-20", "python-3.11"]
-onBoot = "bash scripts/start-telegram-bot.sh --supervised"
+onBoot = "bash scripts/start-telegram-bot.sh --boot"
 
 [workflows]
 runButton = "Telegram Bot"

@@ -20,6 +20,11 @@ startup_log() {
   printf '%s\n' "$line" >>"$STARTUP_LOG" 2>/dev/null || true
 }
 
+if [[ "${1:-}" == "--boot" ]]; then
+  startup_log "REPLIT ONBOOT HOOK INVOKED"
+  exec bash "$SCRIPT_PATH" --supervised
+fi
+
 if [[ "${1:-}" == "--background" ]]; then
   mkdir -p "$(dirname -- "$LOG_FILE")"
   exec >>"$LOG_FILE" 2>&1

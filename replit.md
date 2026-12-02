@@ -6,8 +6,9 @@ and commands. There is no website or browser dashboard.
 
 ## Run & Operate
 
-- Workspace environment boot launches `scripts/start-telegram-bot.sh --supervised`.
-  Reopening the editor alone does not rerun this hook if the environment stayed active.
+- Replit environment boot or resume launches
+  `scripts/start-telegram-bot.sh --boot`, which starts the supervised Telegram worker.
+  Opening only the editor while the environment remains active does not retrigger the hook.
 - The **Telegram Bot** workflow and VM deployment both use
   `bash scripts/start-telegram-bot.sh`.
 - Startup requires `TELEGRAM_BOT_TOKEN` and `DATABASE_URL`, pins Python 3.11,
