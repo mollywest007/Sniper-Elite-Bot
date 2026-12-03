@@ -20,16 +20,6 @@ startup_log() {
   printf '%s\n' "$line" >>"$STARTUP_LOG" 2>/dev/null || true
 }
 
-if [[ "${REPLIT_ONBOOT_HOOK:-}" == "1" ]]; then
-  startup_log "REPLIT ONBOOT HOOK INVOKED"
-  unset REPLIT_ONBOOT_HOOK
-fi
-
-if [[ "${1:-}" == "--boot" ]]; then
-  startup_log "REPLIT ONBOOT HOOK INVOKED"
-  set -- --supervised
-fi
-
 if [[ "${1:-}" == "--background" ]]; then
   mkdir -p "$(dirname -- "$LOG_FILE")"
   exec >>"$LOG_FILE" 2>&1
@@ -59,14 +49,14 @@ if [[ -z "$UV_BIN" ]]; then
   exit 127
 fi
 
-for required_env in TELEGRAM_BOT_TOKEN DATABASE_URL; do
+for required_env in DATABASE_URL; do
   if [[ -z "${!required_env:-}" ]]; then
     startup_log "STARTUP FAILED: required environment setting $required_env is missing; Telegram bot startup aborted"
     exit 78
   fi
 done
 
-startup_log "ENVIRONMENT CHECK PASSED (required settings present; Python selector=$PYTHON_SELECTOR)"
+startup_log "ENVIRONMENT CHECK PASSED (DATABASE_URL present; token is validated by the bot process; Python selector=$PYTHON_SELECTOR)"
 
 if [[ "${1:-}" == "--background" ]]; then
   if [[ -z "$SETSID_BIN" && -x /usr/bin/setsid ]]; then

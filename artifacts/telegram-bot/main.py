@@ -12,7 +12,7 @@ from telegram.ext import (
     filters,
 )
 from telegram.request import HTTPXRequest
-from bot.config import BLOCKED_TELEGRAM_USERNAMES, TELEGRAM_BOT_TOKEN
+from bot.config import BLOCKED_TELEGRAM_USERNAMES, read_telegram_bot_token
 from bot.database import init_pool, close_pool, seed, load_wallet_generated_users
 from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd_set
 from bot.handlers.callbacks import handle_callback
@@ -32,6 +32,45 @@ BOT_PROFILE_DESCRIPTION = (
 )
 _NETWORK_ERROR_LOG_INTERVAL_SECONDS = 60
 _last_network_error_log_at = 0.0
+TOKEN_RETRY_ATTEMPTS = 10
+TOKEN_RETRY_DELAY_SECONDS = 5
+
+
+class MissingTelegramBotTokenError(RuntimeError):
+    """Raised when no Telegram token is present after bounded startup retries."""
+
+
+def load_telegram_bot_token(
+    attempts: int = TOKEN_RETRY_ATTEMPTS,
+    retry_delay: int = TOKEN_RETRY_DELAY_SECONDS,
+) -> str:
+    for attempt in range(1, attempts + 1):
+        token = read_telegram_bot_token()
+        if token:
+            logger.info("Telegram token availability check passed (attempt %d/%d)", attempt, attempts)
+            return token
+
+        logger.error(
+            "Telegram token is unavailable (attempt %d/%d)",
+            attempt,
+            attempts,
+        )
+        if attempt < attempts:
+            logger.info("Retrying token availability check in %d seconds", retry_delay)
+            time.sleep(retry_delay)
+
+    raise MissingTelegramBotTokenError(
+        "BOT_TOKEN or TELEGRAM_BOT_TOKEN was unavailable after "
+        f"{attempts} attempts; add it to this runtime's Replit Secrets"
+    )
+
+
+async def prepare_telegram_polling(bot) -> None:
+    identity = await bot.get_me()
+    await bot.delete_webhook(drop_pending_updates=False)
+    username = identity.username or str(identity.id)
+    logger.info("Bot started as @%s", username)
+    logger.info("Webhook cleared; long polling will start with pending updates preserved")
 
 
 def _report_network_issue(message: str, error: Exception) -> None:
@@ -115,6 +154,7 @@ async def post_init(app: Application) -> None:
     global _last_network_error_log_at
     _last_network_error_log_at = 0.0
     from bot.state import wallet_generated
+    await prepare_telegram_polling(app.bot)
     await init_pool()
     await seed()
     logger.info("SERVICE CONNECTION ESTABLISHED: database initialization and seed completed")
@@ -144,10 +184,10 @@ async def post_shutdown(app: Application) -> None:
     logger.debug("Bot shut down")
 
 
-def build_application() -> Application:
+def build_application(token: str) -> Application:
     app = (
         Application.builder()
-        .token(TELEGRAM_BOT_TOKEN)
+        .token(token)
         .request(
             HTTPXRequest(
                 connection_pool_size=32,
@@ -195,6 +235,12 @@ def build_application() -> Application:
 
 
 def main() -> None:
+    try:
+        bot_token = load_telegram_bot_token()
+    except MissingTelegramBotTokenError as exc:
+        logger.critical("%s", exc)
+        raise SystemExit(1) from exc
+
     retry_delay = 2
     startup_attempt = 0
     while True:
@@ -207,11 +253,12 @@ def main() -> None:
                 logger.info("BOT INITIALIZATION STARTED")
             else:
                 logger.info("Retrying bot initialization (attempt %d)", startup_attempt)
-            app = build_application()
+            app = build_application(bot_token)
             app.run_polling(
                 allowed_updates=Update.ALL_TYPES,
                 drop_pending_updates=False,
                 bootstrap_retries=-1,
+                close_loop=False,
             )
             logger.info("Telegram polling stopped cleanly")
             return
@@ -220,6 +267,12 @@ def main() -> None:
             _report_network_issue(
                 f"Telegram API unavailable; next startup retry in {delay}s",
                 exc,
+            )
+        except TelegramError:
+            delay = 2 if time.monotonic() - started_at >= 60 else retry_delay
+            logger.exception(
+                "Telegram API error during startup or polling; reconnecting in %ss",
+                delay,
             )
         except Exception:
             delay = 2 if time.monotonic() - started_at >= 60 else retry_delay

@@ -1,7 +1,8 @@
 import asyncio
+import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import call, patch
+from unittest.mock import AsyncMock, call, patch
 
 from telegram import Update
 from telegram.error import NetworkError
@@ -28,6 +29,7 @@ class StartupRetryTests(unittest.TestCase):
         recovered_app = FakeApplication()
 
         with (
+            patch("main.load_telegram_bot_token", return_value="test-token"),
             patch(
                 "main.build_application",
                 side_effect=[failed_app, recovered_app],
@@ -46,6 +48,7 @@ class StartupRetryTests(unittest.TestCase):
             Update.ALL_TYPES,
         )
         self.assertFalse(recovered_app.run_polling_calls[0]["drop_pending_updates"])
+        self.assertFalse(recovered_app.run_polling_calls[0]["close_loop"])
 
 
 class NetworkErrorLoggingTests(unittest.IsolatedAsyncioTestCase):
@@ -62,3 +65,56 @@ class NetworkErrorLoggingTests(unittest.IsolatedAsyncioTestCase):
 
         warning.assert_called_once()
         error_log.assert_not_called()
+
+
+class TelegramStartupConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_startup_verifies_identity_and_clears_webhook_without_dropping_updates(self):
+        bot = SimpleNamespace(
+            get_me=AsyncMock(
+                return_value=SimpleNamespace(username="phase_snipe", id=123)
+            ),
+            delete_webhook=AsyncMock(),
+        )
+
+        await main.prepare_telegram_polling(bot)
+
+        bot.get_me.assert_awaited_once_with()
+        bot.delete_webhook.assert_awaited_once_with(drop_pending_updates=False)
+
+
+class MissingTokenRetryTests(unittest.TestCase):
+    def test_missing_token_retries_ten_times_and_never_logs_a_secret(self):
+        with (
+            patch("main.read_telegram_bot_token", return_value=""),
+            patch("main.time.sleep") as sleep,
+            patch("main.logger.error") as error_log,
+        ):
+            with self.assertRaises(main.MissingTelegramBotTokenError):
+                main.load_telegram_bot_token()
+
+        self.assertEqual(error_log.call_count, 10)
+        self.assertEqual(sleep.call_count, 9)
+
+    def test_bot_token_name_is_preferred_with_legacy_secret_fallback(self):
+        with patch.dict(
+            os.environ,
+            {
+                "BOT_TOKEN": "deployment-test-token",
+                "TELEGRAM_BOT_TOKEN": "workspace-test-token",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                main.read_telegram_bot_token(),
+                "deployment-test-token",
+            )
+
+        with patch.dict(
+            os.environ,
+            {"TELEGRAM_BOT_TOKEN": "workspace-test-token"},
+            clear=True,
+        ):
+            self.assertEqual(
+                main.read_telegram_bot_token(),
+                "workspace-test-token",
+            )

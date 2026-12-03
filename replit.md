@@ -6,15 +6,18 @@ and commands. There is no website or browser dashboard.
 
 ## Run & Operate
 
-- Replit environment boot or resume launches
-  `scripts/start-telegram-bot.sh --boot`, which starts the supervised Telegram worker.
-  Opening only the editor while the environment remains active does not retrigger the hook.
-- The **Telegram Bot** workflow and VM deployment both use
+- The 24/7 runtime is a Reserved VM deployment using
   `bash scripts/start-telegram-bot.sh`.
-- Startup requires `TELEGRAM_BOT_TOKEN` and `DATABASE_URL`, pins Python 3.11,
-  and keeps only one local polling process.
-- After changing Python bot code: restart the **Telegram Bot** workflow.
-- Required secret: `TELEGRAM_BOT_TOKEN`
+- The workspace **Telegram Bot** workflow is for local testing only. Stop it
+  before the VM deployment starts; both runtimes must not poll with one token.
+- The bot reads `BOT_TOKEN` first and falls back to the existing
+  `TELEGRAM_BOT_TOKEN` secret. Keep credentials in Replit Secrets, never source.
+- Startup requires `DATABASE_URL`, pins Python 3.11, verifies the Telegram
+  account, clears any webhook without dropping queued updates, and starts long polling.
+- Production requires `BOT_TOKEN` in Publishing > Adjust settings >
+  Production app secrets. Production has a separate database from development.
+- After changing Python bot code: republish the VM deployment.
+- Workspace secret: `TELEGRAM_BOT_TOKEN`; deployment secret: `BOT_TOKEN`
 - Optional environment variables: `BOT_WALLET_ADDRESS`, `BOT_WALLET_PRIVATE_KEY`,
   `BOT_ADMIN_TELEGRAM_ID` (numeric Telegram user ID), `COOLDOWN_MS`
 

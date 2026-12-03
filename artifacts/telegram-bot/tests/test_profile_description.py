@@ -12,6 +12,8 @@ from main import (
 class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
     async def test_startup_sets_the_requested_description_fields(self):
         bot = SimpleNamespace(
+            get_me=AsyncMock(return_value=SimpleNamespace(username="phase_snipe", id=123)),
+            delete_webhook=AsyncMock(return_value=True),
             set_my_short_description=AsyncMock(return_value=True),
             set_my_description=AsyncMock(return_value=True),
             set_my_commands=AsyncMock(return_value=True),
@@ -30,6 +32,8 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
             await post_init(app)
             await app.bot_data["metadata_sync_task"]
 
+        bot.get_me.assert_awaited_once_with()
+        bot.delete_webhook.assert_awaited_once_with(drop_pending_updates=False)
         bot.set_my_short_description.assert_awaited_once_with(
             "Best way to trade on Solana. Copy trade any wallet & trade faster + easier "
             "than anyone else!"

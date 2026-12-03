@@ -1,10 +1,10 @@
 ---
 name: Telegram startup lifecycle
-description: User wants the Telegram bot to restart on workspace boot, not run 24/7.
+description: User now requires the Telegram bot to stay online 24/7 on a VM deployment.
 ---
 
-The user's requested scope is workspace-only: do not set up continuous 24/7 hosting unless explicitly asked. The managed Telegram Bot workflow receives Secrets after the environment is provisioned, but Replit's `onBoot` runs before Secrets are injected; logs confirmed it can execute and still fail because `TELEGRAM_BOT_TOKEN` is absent. Replit workflows do not automatically run merely because the editor opens, and workflow `autoStart` only starts immediately after configuration rather than on each workspace open. Therefore project configuration alone cannot securely make this secret-dependent bot auto-start on editor open; this needs Replit to provide a post-secret workspace-start trigger, or the user must start the workflow manually (or choose a deployment, which they have declined). The old detached `setsid -f` boot path was also observed to lose its child after the launching shell exited.
+The user explicitly changed the requirement to a 24/7 Telegram bot. Use a Reserved VM deployment as the sole production poller, not Autoscale or Static. Keep the local Telegram Bot workflow only for testing before deployment; stop/remove it before the VM begins polling so the same token is not used by two processes. Production app secrets are configured separately in Publishing settings; do not copy or expose token values. Replit's production database is separate from development, so deployment setup must account for whether existing bot data should be copied.
 
-**Why:** Replit's documented lifecycle and actual startup logs show the boot hook runs before Secrets are available, while workflows require the post-provisioned environment and do not auto-run on editor open.
+**Why:** The user explicitly asked for 24/7 hosting in the latest request, superseding the earlier workspace-only scope. The bot's early `onBoot` ran before Secrets were available, while VM deployments receive production secrets and keep a long-polling process alive.
 
-**How to apply:** Preserve the bot, database, and single-process lock. Do not claim `onBoot` can start a secret-dependent bot or that editor open starts a workflow. Verify with fresh logs; unless Replit exposes a post-secret auto-start trigger, explain the platform boundary rather than adding another failing launcher.
+**How to apply:** Use the VM run command `bash scripts/start-telegram-bot.sh`, set `BOT_TOKEN` in Production app secrets, and avoid starting the local workflow alongside the VM. Confirm production database setup before publishing; do not claim 24/7 operation until the user publishes and deployment logs confirm it.

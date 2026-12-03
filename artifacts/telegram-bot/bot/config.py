@@ -3,8 +3,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-TELEGRAM_BOT_TOKEN: str = os.environ["TELEGRAM_BOT_TOKEN"]
-DATABASE_URL: str = os.environ["DATABASE_URL"]
+def read_telegram_bot_token() -> str:
+    """Read the deployment/runtime token without exposing it in logs."""
+    return (
+        os.getenv("BOT_TOKEN", "").strip()
+        or os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    )
+
+
+DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
 
 BOT_WALLET_ADDRESS: str = os.getenv(
     "BOT_WALLET_ADDRESS",

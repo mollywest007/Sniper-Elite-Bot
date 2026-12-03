@@ -10,6 +10,7 @@ class RuntimeSupervisorTests(TestCase):
         app = SimpleNamespace(run_polling=Mock())
 
         with (
+            patch("main.load_telegram_bot_token", return_value="test-token"),
             patch(
                 "main.build_application",
                 side_effect=[RuntimeError("temporary startup failure"), app],
