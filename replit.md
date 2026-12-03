@@ -8,14 +8,15 @@ and commands. There is no website or browser dashboard.
 
 - The 24/7 runtime is a Reserved VM deployment using
   `bash scripts/start-telegram-bot.sh`.
-- The workspace **Telegram Bot** workflow is for local testing only. Stop it
-  before the VM deployment starts; both runtimes must not poll with one token.
+- The workspace has no bot workflow or boot hook. Do not start a second local
+  poller while the VM deployment is active.
 - The bot reads `BOT_TOKEN` first and falls back to the existing
   `TELEGRAM_BOT_TOKEN` secret. Keep credentials in Replit Secrets, never source.
 - Startup requires `DATABASE_URL`, pins Python 3.11, verifies the Telegram
   account, clears any webhook without dropping queued updates, and starts long polling.
 - Production requires `BOT_TOKEN` in Publishing > Adjust settings >
-  Production app secrets. Production has a separate database from development.
+  Production app secrets. Production has a separate database from development;
+  copy development data during publishing to preserve current bot users/settings.
 - After changing Python bot code: republish the VM deployment.
 - Workspace secret: `TELEGRAM_BOT_TOKEN`; deployment secret: `BOT_TOKEN`
 - Optional environment variables: `BOT_WALLET_ADDRESS`, `BOT_WALLET_PRIVATE_KEY`,

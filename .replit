@@ -1,19 +1,5 @@
 modules = ["nodejs-20", "python-3.11"]
 
-[workflows]
-runButton = "Telegram Bot"
-
-[[workflows.workflow]]
-name = "Telegram Bot"
-author = "agent"
-
-[workflows.workflow.metadata]
-outputType = "console"
-
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "bash scripts/start-telegram-bot.sh"
-
 [deployment]
 deploymentTarget = "vm"
 run = ["bash", "scripts/start-telegram-bot.sh"]
