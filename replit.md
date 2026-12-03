@@ -6,19 +6,17 @@ and commands. There is no website or browser dashboard.
 
 ## Run & Operate
 
-- The 24/7 runtime is a Reserved VM deployment using
-  `bash scripts/start-telegram-bot.sh`.
-- The workspace has no bot workflow or boot hook. Do not start a second local
-  poller while the VM deployment is active.
+- This project runs the bot only while its Replit workspace environment is
+  running. `.replit` uses `onBoot` to launch
+  `bash scripts/start-telegram-bot.sh --background` when that environment boots.
+- Do not configure a VM deployment or a second Telegram polling workflow unless
+  the user explicitly changes the requirement to continuous hosting.
 - The bot reads `BOT_TOKEN` first and falls back to the existing
   `TELEGRAM_BOT_TOKEN` secret. Keep credentials in Replit Secrets, never source.
 - Startup requires `DATABASE_URL`, pins Python 3.11, verifies the Telegram
   account, clears any webhook without dropping queued updates, and starts long polling.
-- Production requires `BOT_TOKEN` in Publishing > Adjust settings >
-  Production app secrets. Production has a separate database from development;
-  copy development data during publishing to preserve current bot users/settings.
-- After changing Python bot code: republish the VM deployment.
-- Workspace secret: `TELEGRAM_BOT_TOKEN`; deployment secret: `BOT_TOKEN`
+- Workspace secret: `TELEGRAM_BOT_TOKEN`. The bot does not require a production
+  deployment secret.
 - Optional environment variables: `BOT_WALLET_ADDRESS`, `BOT_WALLET_PRIVATE_KEY`,
   `BOT_ADMIN_TELEGRAM_ID` (numeric Telegram user ID), `COOLDOWN_MS`
 
@@ -57,10 +55,11 @@ After a fresh import:
 2. Apply the PostgreSQL schema with `pnpm --filter @workspace/db run push`.
 3. Replit's PostgreSQL database provides `DATABASE_URL` automatically. Add
    `TELEGRAM_BOT_TOKEN` as a Replit Secret. The optional
-   `BOT_ADMIN_TELEGRAM_ID` must be a numeric Telegram user ID. The Telegram Bot
-   workflow installs the Python dependencies through `uv` automatically.
-4. The workspace boot hook starts the bot automatically. Use the
-   **Telegram Bot** workflow to start or inspect it manually.
+    `BOT_ADMIN_TELEGRAM_ID` must be a numeric Telegram user ID. The startup
+    launcher installs/resolves the Python dependencies through `uv`.
+4. The `.replit` `onBoot` hook starts the bot when the workspace environment
+   boots. Reopening an environment that only resumes from suspension may not
+   produce a new boot event, so verify that case separately.
 5. Send `/start` to the bot in Telegram.
 
 ## Architecture decisions

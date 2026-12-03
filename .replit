@@ -1,5 +1,2 @@
 modules = ["nodejs-20", "python-3.11"]
-
-[deployment]
-deploymentTarget = "vm"
-run = ["bash", "scripts/start-telegram-bot.sh"]
+onBoot = "bash scripts/start-telegram-bot.sh --background"
