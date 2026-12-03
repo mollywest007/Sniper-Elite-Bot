@@ -5,11 +5,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 SCRIPT_PATH="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 LOCK_FILE="${TMPDIR:-/tmp}/phase-snipe-telegram-bot.lock"
-LOG_FILE="${TMPDIR:-/tmp}/phase-snipe-telegram-bot.log"
 STARTUP_LOG="$ROOT_DIR/generated-artifacts/telegram-startup.log"
 UV_BIN="$(command -v uv 2>/dev/null || true)"
 PYTHON_BIN="$ROOT_DIR/.pythonlibs/bin/python"
-SETSID_BIN="$(command -v setsid 2>/dev/null || true)"
 
 mkdir -p "$(dirname -- "$STARTUP_LOG")" 2>/dev/null || true
 
@@ -20,12 +18,7 @@ startup_log() {
   printf '%s\n' "$line" >>"$STARTUP_LOG" 2>/dev/null || true
 }
 
-if [[ "${1:-}" == "--background" ]]; then
-  mkdir -p "$(dirname -- "$LOG_FILE")"
-  exec >>"$LOG_FILE" 2>&1
-fi
-
-startup_log "STARTUP COMMAND EXECUTED (mode=${1:-workflow})"
+startup_log "WORKSPACE START: Telegram Bot workflow command executed"
 
 if [[ -z "$UV_BIN" ]]; then
   for candidate in /nix/store/*-uv-*/bin/uv; do
@@ -57,21 +50,6 @@ for required_env in DATABASE_URL; do
 done
 
 startup_log "ENVIRONMENT CHECK PASSED (DATABASE_URL present; token is validated by the bot process; Python selector=$PYTHON_SELECTOR)"
-
-if [[ "${1:-}" == "--background" ]]; then
-  if [[ -z "$SETSID_BIN" && -x /usr/bin/setsid ]]; then
-    SETSID_BIN="/usr/bin/setsid"
-  fi
-  if [[ -z "$SETSID_BIN" ]]; then
-    startup_log "STARTUP FAILED: could not find setsid; background worker cannot detach"
-    exit 127
-  fi
-  startup_log "BACKGROUND WORKER LAUNCHING (worker log=$LOG_FILE)"
-  "$SETSID_BIN" -f bash "$SCRIPT_PATH" --supervised >>"$LOG_FILE" 2>&1 </dev/null
-  status=$?
-  startup_log "BACKGROUND WORKER LAUNCH COMMAND EXITED (status=$status)"
-  exit "$status"
-fi
 
 if [[ -n "${1:-}" && "$1" != "--supervised" ]]; then
   startup_log "STARTUP FAILED: unknown startup mode $1"

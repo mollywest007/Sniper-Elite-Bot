@@ -6,17 +6,17 @@ and commands. There is no website or browser dashboard.
 
 ## Run & Operate
 
-- This project runs the bot only while its Replit workspace environment is
-  running. `.replit` uses `onBoot` to launch
-  `bash scripts/start-telegram-bot.sh --background` when that environment boots.
-- Do not configure a VM deployment or a second Telegram polling workflow unless
-  the user explicitly changes the requirement to continuous hosting.
+- This project runs only in the Replit workspace. Its sole workflow,
+  **Telegram Bot**, runs `bash scripts/start-telegram-bot.sh` in the foreground.
+- Do not configure `onBoot`, a VM deployment, or a second Telegram poller.
 - The bot reads `BOT_TOKEN` first and falls back to the existing
   `TELEGRAM_BOT_TOKEN` secret. Keep credentials in Replit Secrets, never source.
+- It retries missing token availability 20 times, three seconds apart, without
+  logging the token value.
 - Startup requires `DATABASE_URL`, pins Python 3.11, verifies the Telegram
   account, clears any webhook without dropping queued updates, and starts long polling.
-- Workspace secret: `TELEGRAM_BOT_TOKEN`. The bot does not require a production
-  deployment secret.
+- Workspace secrets: `BOT_TOKEN` (preferred) or existing `TELEGRAM_BOT_TOKEN`.
+  The bot does not require production secrets.
 - Optional environment variables: `BOT_WALLET_ADDRESS`, `BOT_WALLET_PRIVATE_KEY`,
   `BOT_ADMIN_TELEGRAM_ID` (numeric Telegram user ID), `COOLDOWN_MS`
 
@@ -57,9 +57,9 @@ After a fresh import:
    `TELEGRAM_BOT_TOKEN` as a Replit Secret. The optional
     `BOT_ADMIN_TELEGRAM_ID` must be a numeric Telegram user ID. The startup
     launcher installs/resolves the Python dependencies through `uv`.
-4. The `.replit` `onBoot` hook starts the bot when the workspace environment
-   boots. Reopening an environment that only resumes from suspension may not
-   produce a new boot event, so verify that case separately.
+4. Use the **Run** button to start the **Telegram Bot** workflow. Replit does not
+   persist a workflow auto-start-on-editor-open setting; simply opening the
+   workspace does not click Run.
 5. Send `/start` to the bot in Telegram.
 
 ## Architecture decisions

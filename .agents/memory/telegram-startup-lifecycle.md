@@ -1,10 +1,10 @@
 ---
 name: Telegram startup lifecycle
-description: The user wants the bot to start on workspace environment boot, not run 24/7.
+description: The user wants workspace-only execution and does not want early hooks or 24/7 hosting.
 ---
 
-The user explicitly wants workspace-scoped startup and does not want 24/7 hosting. Use `.replit` `onBoot` to launch the single local polling process when the workspace environment boots. Do not set up a VM deployment or a competing poller. Keep the token in workspace Secrets and never expose it. Reopening a suspended environment may not generate a new boot event; do not claim that case is verified without a real resume test.
+The user explicitly wants workspace-only execution, no `onBoot` hook, and no 24/7 hosting. Use one Telegram Bot workflow invoking the foreground launcher; keep the token in workspace Secrets and never expose it. Do not claim that merely opening the editor starts the workflow: Replit's supported Run workflow requires Run to be invoked, and there is no persistent auto-start-on-editor-open setting.
 
-**Why:** The user corrected the scope: they want the bot active when they reopen the workspace, and do not want continuous hosting. The `onBoot` hook is the documented environment-start trigger, while a deployment would run independently of the workspace.
+**Why:** The user specifically rejected the early boot hook because it previously missed the token, and does not want a deployment. Replit's workflow `autoStart` API starts a workflow after configuration but is not a persistent workspace-open trigger.
 
-**How to apply:** Keep `.replit`'s `onBoot` command pointed at `bash scripts/start-telegram-bot.sh --background`. Check the startup log for successful token validation and Telegram initialization. Explain that boot-triggered startup and resuming an already-running suspended environment are distinct platform events.
+**How to apply:** Configure only the `Telegram Bot` workflow with `bash scripts/start-telegram-bot.sh`, which receives workspace Secrets and is guarded by a single-process lock. Explain the Run-button limitation rather than promising editor-open auto-start.

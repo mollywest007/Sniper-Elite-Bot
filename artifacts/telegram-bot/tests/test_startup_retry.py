@@ -68,7 +68,7 @@ class NetworkErrorLoggingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TelegramStartupConfigurationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_startup_verifies_identity_and_clears_webhook_without_dropping_updates(self):
+    async def test_startup_clears_webhook_then_verifies_identity_without_dropping_updates(self):
         bot = SimpleNamespace(
             get_me=AsyncMock(
                 return_value=SimpleNamespace(username="phase_snipe", id=123)
@@ -76,14 +76,21 @@ class TelegramStartupConfigurationTests(unittest.IsolatedAsyncioTestCase):
             delete_webhook=AsyncMock(),
         )
 
+        events = []
+        bot.delete_webhook.side_effect = lambda **kwargs: events.append("delete_webhook")
+        bot.get_me.side_effect = lambda: events.append("get_me") or SimpleNamespace(
+            username="phase_snipe",
+            id=123,
+        )
         await main.prepare_telegram_polling(bot)
 
-        bot.get_me.assert_awaited_once_with()
         bot.delete_webhook.assert_awaited_once_with(drop_pending_updates=False)
+        bot.get_me.assert_awaited_once_with()
+        self.assertEqual(events, ["delete_webhook", "get_me"])
 
 
 class MissingTokenRetryTests(unittest.TestCase):
-    def test_missing_token_retries_ten_times_and_never_logs_a_secret(self):
+    def test_missing_token_retries_twenty_times_and_never_logs_a_secret(self):
         with (
             patch("main.read_telegram_bot_token", return_value=""),
             patch("main.time.sleep") as sleep,
@@ -92,8 +99,8 @@ class MissingTokenRetryTests(unittest.TestCase):
             with self.assertRaises(main.MissingTelegramBotTokenError):
                 main.load_telegram_bot_token()
 
-        self.assertEqual(error_log.call_count, 10)
-        self.assertEqual(sleep.call_count, 9)
+        self.assertEqual(error_log.call_count, 20)
+        self.assertEqual(sleep.call_args_list, [call(3)] * 19)
 
     def test_bot_token_name_is_preferred_with_legacy_secret_fallback(self):
         with patch.dict(

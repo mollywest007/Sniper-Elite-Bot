@@ -32,8 +32,8 @@ BOT_PROFILE_DESCRIPTION = (
 )
 _NETWORK_ERROR_LOG_INTERVAL_SECONDS = 60
 _last_network_error_log_at = 0.0
-TOKEN_RETRY_ATTEMPTS = 10
-TOKEN_RETRY_DELAY_SECONDS = 5
+TOKEN_RETRY_ATTEMPTS = 20
+TOKEN_RETRY_DELAY_SECONDS = 3
 
 
 class MissingTelegramBotTokenError(RuntimeError):
@@ -47,11 +47,15 @@ def load_telegram_bot_token(
     for attempt in range(1, attempts + 1):
         token = read_telegram_bot_token()
         if token:
-            logger.info("Telegram token availability check passed (attempt %d/%d)", attempt, attempts)
+            logger.info(
+                "SECRET FOUND: Telegram bot token is available (attempt %d/%d)",
+                attempt,
+                attempts,
+            )
             return token
 
         logger.error(
-            "Telegram token is unavailable (attempt %d/%d)",
+            "Telegram bot token is unavailable (attempt %d/%d)",
             attempt,
             attempts,
         )
@@ -60,17 +64,18 @@ def load_telegram_bot_token(
             time.sleep(retry_delay)
 
     raise MissingTelegramBotTokenError(
-        "BOT_TOKEN or TELEGRAM_BOT_TOKEN was unavailable after "
+        "BOT_TOKEN (or legacy TELEGRAM_BOT_TOKEN) was unavailable after "
         f"{attempts} attempts; add it to this runtime's Replit Secrets"
     )
 
 
 async def prepare_telegram_polling(bot) -> None:
-    identity = await bot.get_me()
+    logger.info("Clearing Telegram webhook before long polling; queued updates will be kept")
     await bot.delete_webhook(drop_pending_updates=False)
+    identity = await bot.get_me()
     username = identity.username or str(identity.id)
+    logger.info("getMe OK")
     logger.info("Bot started as @%s", username)
-    logger.info("Webhook cleared; long polling will start with pending updates preserved")
 
 
 def _report_network_issue(message: str, error: Exception) -> None:
@@ -153,6 +158,7 @@ async def _sync_bot_metadata(bot) -> None:
 async def post_init(app: Application) -> None:
     global _last_network_error_log_at
     _last_network_error_log_at = 0.0
+    logger.info("WORKSPACE START: Telegram bot initialization is running")
     from bot.state import wallet_generated
     await prepare_telegram_polling(app.bot)
     await init_pool()
@@ -169,6 +175,7 @@ async def post_init(app: Application) -> None:
         "(%d wallet(s) already generated)",
         len(persisted),
     )
+    logger.info("POLLING STARTED: long polling is starting with queued updates preserved")
 
 
 async def post_shutdown(app: Application) -> None:
@@ -235,6 +242,7 @@ def build_application(token: str) -> Application:
 
 
 def main() -> None:
+    logger.info("WORKSPACE START: Telegram bot process started")
     try:
         bot_token = load_telegram_bot_token()
     except MissingTelegramBotTokenError as exc:
