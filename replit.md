@@ -8,7 +8,10 @@ and commands. There is no website or browser dashboard.
 
 - This project runs only in the Replit workspace. Its sole workflow,
   **Telegram Bot**, runs `bash scripts/start-telegram-bot.sh` in the foreground.
-- Do not configure `onBoot`, a VM deployment, or a second Telegram poller.
+- The `.replit` `onBoot` hook calls the same launcher in detached mode. It waits
+  up to 60 checks, three seconds apart, for the Telegram Secret before starting
+  the bot. The value is never written to logs or files.
+- Do not configure a VM deployment or a second Telegram poller.
 - The bot reads `BOT_TOKEN` first and falls back to the existing
   `TELEGRAM_BOT_TOKEN` secret. Keep credentials in Replit Secrets, never source.
 - It retries missing token availability 20 times, three seconds apart, without
@@ -57,9 +60,8 @@ After a fresh import:
    `TELEGRAM_BOT_TOKEN` as a Replit Secret. The optional
     `BOT_ADMIN_TELEGRAM_ID` must be a numeric Telegram user ID. The startup
     launcher installs/resolves the Python dependencies through `uv`.
-4. Use the **Run** button to start the **Telegram Bot** workflow. Replit does not
-   persist a workflow auto-start-on-editor-open setting; simply opening the
-   workspace does not click Run.
+4. The `onBoot` hook starts the bot when Replit boots the app environment. The
+   **Run** button also starts the same launcher if you need to start it manually.
 5. Send `/start` to the bot in Telegram.
 
 ## Architecture decisions
