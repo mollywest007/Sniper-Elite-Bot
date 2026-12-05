@@ -80,13 +80,13 @@ for ((attempt = 1; attempt <= BOOT_WAIT_ATTEMPTS; attempt++)); do
 
   if [[ -z "$token" && -f "$ROOT_DIR/.bot_token" ]]; then
     IFS= read -r token <"$ROOT_DIR/.bot_token" || [[ -n "$token" ]]
-    token_source="ignored project token file"
+    token_source="token file"
   fi
 
   if [[ -n "$token" ]]; then
     export BOT_TOKEN="$token"
     unset token
-    startup_log "SECRET FOUND (attempt=$attempt/$BOOT_WAIT_ATTEMPTS; source=$token_source)"
+    startup_log "SECRET FOUND (source=$token_source; attempt=$attempt/$BOOT_WAIT_ATTEMPTS)"
     break
   fi
 
