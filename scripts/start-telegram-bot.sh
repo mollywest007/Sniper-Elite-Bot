@@ -26,7 +26,7 @@ case "$mode" in
     startup_log "WORKSPACE BOOT: onBoot launcher executed"
     # Return from the boot hook quickly; the child waits for Secrets and owns
     # the same lock used by the foreground Run workflow.
-    nohup bash "$SCRIPT_PATH" --boot-child </dev/null >/dev/null 2>&1 &
+    setsid nohup bash "$SCRIPT_PATH" --boot-child </dev/null >/dev/null 2>&1 &
     startup_log "BOOT SUPERVISOR STARTED (pid=$!)"
     exit 0
     ;;
