@@ -1,3 +1,4 @@
+import asyncio
 import time
 from pathlib import Path
 
@@ -15,8 +16,10 @@ _DASHBOARD_IMAGE = Path(__file__).parent / "assets" / "dashboard.jpg"
 _DASHBOARD_FILE_ID: str | None = None
 _DASHBOARD_DOCUMENT_FILE_ID: str | None = None
 _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = 0.0
-_DASHBOARD_MEDIA_COOLDOWN_SECONDS = 30.0
-_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS = 3.0
+_DASHBOARD_MEDIA_COOLDOWN_SECONDS = 5.0
+_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS = 10.0
+_DASHBOARD_MEDIA_RETRY_DELAY_SECONDS = 0.35
+_DASHBOARD_MEDIA_ATTEMPTS = 2
 
 
 def cache_dashboard_file_id(message) -> None:
@@ -81,6 +84,21 @@ async def _send_dashboard_document(message, caption: str, markup):
     )
 
 
+async def _send_dashboard_photo_with_retry(message, caption: str, markup):
+    for attempt in range(1, _DASHBOARD_MEDIA_ATTEMPTS + 1):
+        try:
+            return await _send_dashboard_photo(message, caption, markup)
+        except BadRequest:
+            raise
+        except NetworkError:
+            if attempt == _DASHBOARD_MEDIA_ATTEMPTS:
+                raise
+            logger.warning(
+                "Dashboard image upload failed; retrying once before text fallback"
+            )
+            await asyncio.sleep(_DASHBOARD_MEDIA_RETRY_DELAY_SECONDS)
+
+
 async def _send_text_dashboard(message, text: str, markup, edit_existing: bool):
     if edit_existing:
         try:
@@ -114,6 +132,7 @@ async def send_dashboard(
     wallet_value: float | None = None,
     *,
     edit_existing: bool = False,
+    force_media: bool = False,
 ):
     """Send the Telegram home screen as the supplied image with its menu."""
     global _DASHBOARD_FILE_ID
@@ -126,6 +145,11 @@ async def send_dashboard(
     # with another screen, so returning home never needs a fresh upload.
     cache_dashboard_file_id(message)
 
+    # Explicit /start, /menu, and Home actions should retry the banner even
+    # if a previous transient Telegram media outage put uploads in cooldown.
+    if force_media:
+        _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = 0.0
+
     if (
         edit_existing
         and getattr(message, "photo", None)
@@ -133,15 +157,25 @@ async def send_dashboard(
         and time.monotonic() >= _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL
     ):
         try:
-            sent = await message.edit_media(
-                media=InputMediaPhoto(
-                    media=_DASHBOARD_FILE_ID,
-                    caption=text,
-                    parse_mode=ParseMode.MARKDOWN,
-                ),
-                reply_markup=markup,
-                read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
-            )
+            for attempt in range(1, _DASHBOARD_MEDIA_ATTEMPTS + 1):
+                try:
+                    sent = await message.edit_media(
+                        media=InputMediaPhoto(
+                            media=_DASHBOARD_FILE_ID,
+                            caption=text,
+                            parse_mode=ParseMode.MARKDOWN,
+                        ),
+                        reply_markup=markup,
+                        read_timeout=_DASHBOARD_MEDIA_READ_TIMEOUT_SECONDS,
+                    )
+                    break
+                except NetworkError:
+                    if attempt == _DASHBOARD_MEDIA_ATTEMPTS:
+                        raise
+                    logger.warning(
+                        "Dashboard image refresh failed; retrying once"
+                    )
+                    await asyncio.sleep(_DASHBOARD_MEDIA_RETRY_DELAY_SECONDS)
             if isinstance(sent, bool):
                 sent = message
             remember_active_screen(user_id, sent)
@@ -168,7 +202,7 @@ async def send_dashboard(
 
     if time.monotonic() >= _DASHBOARD_MEDIA_UNAVAILABLE_UNTIL:
         try:
-            sent = await _send_dashboard_photo(message, text, markup)
+            sent = await _send_dashboard_photo_with_retry(message, text, markup)
             photos = getattr(sent, "photo", None)
             if photos:
                 _DASHBOARD_FILE_ID = photos[-1].file_id

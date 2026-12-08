@@ -217,21 +217,39 @@ class WalletOnboardingTests(IsolatedAsyncioTestCase):
         self.assertEqual(dashboard._DASHBOARD_FILE_ID, "existing-home-photo")
         message.chat.send_photo.assert_not_awaited()
 
-    async def test_dashboard_network_error_uses_fast_text_fallback(self):
+    async def test_dashboard_retries_transient_media_error_before_text_fallback(self):
         message = FakeMessage()
         message.chat.send_photo.side_effect = NetworkError(
             "Internal Server Error (500)"
         )
 
-        await dashboard.send_dashboard(message, self.user_id)
+        with patch("bot.dashboard.asyncio.sleep", new_callable=AsyncMock):
+            await dashboard.send_dashboard(message, self.user_id)
 
-        message.chat.send_photo.assert_awaited_once()
+        self.assertEqual(
+            message.chat.send_photo.await_count,
+            dashboard._DASHBOARD_MEDIA_ATTEMPTS,
+        )
         message.chat.send_document.assert_not_awaited()
         message.chat.send_message.assert_awaited_once()
         self.assertGreater(
             dashboard._DASHBOARD_MEDIA_UNAVAILABLE_UNTIL,
             dashboard.time.monotonic(),
         )
+
+    async def test_explicit_home_action_retries_during_media_cooldown(self):
+        message = FakeMessage()
+        dashboard._DASHBOARD_MEDIA_UNAVAILABLE_UNTIL = 200.0
+
+        with patch("bot.dashboard.time.monotonic", return_value=100.0):
+            await dashboard.send_dashboard(
+                message,
+                self.user_id,
+                force_media=True,
+            )
+
+        message.chat.send_photo.assert_awaited_once()
+        message.chat.send_message.assert_not_awaited()
 
     async def test_dashboard_uses_document_for_photo_bad_request(self):
         message = FakeMessage()

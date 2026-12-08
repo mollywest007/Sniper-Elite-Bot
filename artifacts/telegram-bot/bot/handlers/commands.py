@@ -37,7 +37,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         wallet_value = valuation["total_value"]
     else:
         await touch_bot_user(user.id)
-    await send_dashboard(update.message, user.id, wallet_value)
+    await send_dashboard(update.message, user.id, wallet_value, force_media=True)
     logger.info("User %s started bot", user.id)
 
 
@@ -61,7 +61,7 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         wallet_value = valuation["total_value"]
     else:
         await touch_bot_user(user.id)
-    await send_dashboard(update.message, user.id, wallet_value)
+    await send_dashboard(update.message, user.id, wallet_value, force_media=True)
 
 
 async def cmd_wallet(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
