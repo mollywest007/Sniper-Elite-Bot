@@ -78,11 +78,6 @@ for ((attempt = 1; attempt <= BOOT_WAIT_ATTEMPTS; attempt++)); do
     token_source="fresh login shell"
   fi
 
-  if [[ -z "$token" && -f "$ROOT_DIR/.bot_token" ]]; then
-    IFS= read -r token <"$ROOT_DIR/.bot_token" || [[ -n "$token" ]]
-    token_source="token file"
-  fi
-
   if [[ -n "$token" ]]; then
     export BOT_TOKEN="$token"
     unset token

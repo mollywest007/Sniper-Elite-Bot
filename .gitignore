@@ -49,3 +49,6 @@ Thumbs.db
 .cache/
 .local/
 /.bot_token
+**/.env
+**/.env.*
+!**/.env.example
