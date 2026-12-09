@@ -151,6 +151,37 @@ class TelegramStartupConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, ["delete_webhook", "get_me"])
 
 
+class ReadinessServerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await main.close_readiness_server()
+
+    async def asyncTearDown(self):
+        await main.close_readiness_server()
+
+    async def _request(self, port, target):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(
+            f"GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode()
+        )
+        await writer.drain()
+        response = await asyncio.wait_for(reader.read(), timeout=2)
+        writer.close()
+        await writer.wait_closed()
+        return response
+
+    async def test_root_returns_http_200_and_unknown_path_returns_404(self):
+        server = await main.start_readiness_server(port=0)
+        self.assertIsNotNone(server)
+        port = server.sockets[0].getsockname()[1]
+
+        root_response = await self._request(port, "/")
+        missing_response = await self._request(port, "/missing")
+
+        self.assertTrue(root_response.startswith(b"HTTP/1.1 200 OK"))
+        self.assertTrue(root_response.endswith(b"OK\n"))
+        self.assertTrue(missing_response.startswith(b"HTTP/1.1 404 Not Found"))
+
+
 class MissingTokenRetryTests(unittest.TestCase):
     def test_missing_token_retries_twenty_times_and_never_logs_a_secret(self):
         with (

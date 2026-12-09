@@ -21,6 +21,10 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
         app = SimpleNamespace(bot=bot, bot_data={})
 
         with (
+            patch(
+                "main.start_readiness_server",
+                new_callable=AsyncMock,
+            ) as start_readiness_server,
             patch("main.init_pool", new_callable=AsyncMock),
             patch("main.seed", new_callable=AsyncMock),
             patch(
@@ -32,6 +36,7 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
             await post_init(app)
             await app.bot_data["metadata_sync_task"]
 
+        start_readiness_server.assert_awaited_once_with()
         bot.get_me.assert_awaited_once_with()
         bot.delete_webhook.assert_awaited_once_with(drop_pending_updates=False)
         bot.set_my_short_description.assert_awaited_once_with(

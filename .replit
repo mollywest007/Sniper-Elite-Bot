@@ -19,7 +19,12 @@ deploymentTarget = "vm"
 run = ["bash", "scripts/start-telegram-bot.sh"]
 ignorePorts = false
 
+[[ports]]
+localPort = 3000
+externalPort = 80
+
 [userenv]
 
 [userenv.production]
 REPLIT_DEPLOYMENT = "1"
+PORT = "3000"

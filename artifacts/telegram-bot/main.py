@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import os
 import time
 from telegram import BotCommand, Update
 from telegram.error import Conflict, NetworkError, TelegramError
@@ -40,6 +42,7 @@ CONFLICT_STABLE_RESET_SECONDS = 60
 _conflict_started_at: float | None = None
 _conflict_retry_number = 0
 _conflict_seen_this_attempt = False
+_readiness_server: asyncio.Server | None = None
 
 
 class MissingTelegramBotTokenError(RuntimeError):
@@ -82,6 +85,88 @@ async def prepare_telegram_polling(bot) -> None:
     username = identity.username or str(identity.id)
     logger.info("getMe OK")
     logger.info("Bot started as @%s", username)
+
+
+async def _handle_readiness_connection(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Return a small HTTP response for the VM's startup readiness probe."""
+    status = "404 Not Found"
+    body = b"Not Found\n"
+    try:
+        request_line = await asyncio.wait_for(reader.readline(), timeout=2)
+        parts = request_line.decode("ascii", errors="replace").split()
+        if len(parts) >= 2 and parts[0] in {"GET", "HEAD"}:
+            path = parts[1].split("?", 1)[0]
+            if path == "/":
+                status = "200 OK"
+                body = b"OK\n"
+
+        # Consume request headers before replying, but don't wait indefinitely.
+        for _ in range(50):
+            header = await asyncio.wait_for(reader.readline(), timeout=2)
+            if header in {b"", b"\r\n", b"\n"}:
+                break
+
+        response_body = b"" if parts[:1] == ["HEAD"] else body
+        writer.write(
+            (
+                f"HTTP/1.1 {status}\r\n"
+                f"Content-Type: text/plain; charset=utf-8\r\n"
+                f"Content-Length: {len(body)}\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("ascii")
+            + response_body
+        )
+        await writer.drain()
+    except (asyncio.TimeoutError, ConnectionError, OSError):
+        pass
+    finally:
+        writer.close()
+        with contextlib.suppress(ConnectionError, OSError):
+            await writer.wait_closed()
+
+
+async def start_readiness_server(port: int | None = None) -> asyncio.Server | None:
+    """Bind the VM readiness endpoint on PORT without changing Telegram polling."""
+    global _readiness_server
+    if _readiness_server is not None and _readiness_server.is_serving():
+        return _readiness_server
+
+    configured_port = os.environ.get("PORT") if port is None else str(port)
+    if not configured_port:
+        if os.environ.get("REPLIT_DEPLOYMENT"):
+            raise RuntimeError("PORT is required for the deployment readiness endpoint")
+        logger.info("Readiness HTTP server skipped because PORT is not set")
+        return None
+
+    try:
+        port_number = int(configured_port)
+    except ValueError as exc:
+        raise RuntimeError("PORT must be a valid TCP port number") from exc
+    min_port = 0 if port is not None else 1
+    if not min_port <= port_number <= 65535:
+        raise RuntimeError("PORT must be between 1 and 65535")
+
+    _readiness_server = await asyncio.start_server(
+        _handle_readiness_connection,
+        host="0.0.0.0",
+        port=port_number,
+    )
+    actual_port = _readiness_server.sockets[0].getsockname()[1]
+    logger.info("Readiness HTTP server listening on 0.0.0.0:%d", actual_port)
+    return _readiness_server
+
+
+async def close_readiness_server() -> None:
+    global _readiness_server
+    if _readiness_server is None:
+        return
+    _readiness_server.close()
+    await _readiness_server.wait_closed()
+    _readiness_server = None
+    logger.info("Readiness HTTP server stopped")
 
 
 def _report_network_issue(message: str, error: Exception) -> None:
@@ -217,8 +302,10 @@ async def _sync_bot_metadata(bot) -> None:
 async def post_init(app: Application) -> None:
     global _last_network_error_log_at
     _last_network_error_log_at = 0.0
-    logger.info("WORKSPACE START: Telegram bot initialization is running")
+    runtime = "DEPLOYMENT" if os.environ.get("REPLIT_DEPLOYMENT") else "WORKSPACE"
+    logger.info("%s START: Telegram bot initialization is running", runtime)
     from bot.state import wallet_generated
+    await start_readiness_server()
     await prepare_telegram_polling(app.bot)
     await init_pool()
     await seed()
@@ -242,6 +329,7 @@ async def post_init(app: Application) -> None:
 
 
 async def post_shutdown(app: Application) -> None:
+    await close_readiness_server()
     metadata_task = app.bot_data.pop("metadata_sync_task", None)
     if metadata_task and not metadata_task.done():
         metadata_task.cancel()
@@ -310,7 +398,8 @@ def build_application(token: str) -> Application:
 
 def main() -> None:
     global _conflict_seen_this_attempt
-    logger.info("WORKSPACE START: Telegram bot process started")
+    runtime = "DEPLOYMENT" if os.environ.get("REPLIT_DEPLOYMENT") else "WORKSPACE"
+    logger.info("%s START: Telegram bot process started", runtime)
     try:
         bot_token = load_telegram_bot_token()
     except MissingTelegramBotTokenError as exc:
