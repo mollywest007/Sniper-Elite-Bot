@@ -1,7 +1,7 @@
 import asyncio
 import time
 from telegram import BotCommand, Update
-from telegram.error import NetworkError, TelegramError
+from telegram.error import Conflict, NetworkError, TelegramError
 from telegram.ext import (
     ApplicationHandlerStop,
     Application,
@@ -34,6 +34,12 @@ _NETWORK_ERROR_LOG_INTERVAL_SECONDS = 60
 _last_network_error_log_at = 0.0
 TOKEN_RETRY_ATTEMPTS = 20
 TOKEN_RETRY_DELAY_SECONDS = 3
+CONFLICT_RETRY_DELAYS_SECONDS = (5, 10, 20, 40, 60)
+CONFLICT_TIMEOUT_SECONDS = 10 * 60
+CONFLICT_STABLE_RESET_SECONDS = 60
+_conflict_started_at: float | None = None
+_conflict_retry_number = 0
+_conflict_seen_this_attempt = False
 
 
 class MissingTelegramBotTokenError(RuntimeError):
@@ -88,9 +94,62 @@ def _report_network_issue(message: str, error: Exception) -> None:
     logger.warning("%s: %s; the bot will keep retrying", message, error)
 
 
+def _record_polling_conflict(application=None) -> None:
+    """Record a duplicate-poller conflict and stop this polling session cleanly."""
+    global _conflict_started_at, _conflict_seen_this_attempt
+    if _conflict_started_at is None:
+        _conflict_started_at = time.monotonic()
+    _conflict_seen_this_attempt = True
+    logger.warning("Another instance is polling, waiting")
+
+    if application is not None and getattr(application, "running", False):
+        application.stop_running()
+
+
+async def _reset_conflict_state_after_stable_polling() -> None:
+    """Treat a conflict as recovered after a stable minute without new conflicts."""
+    global _conflict_started_at, _conflict_retry_number
+    await asyncio.sleep(CONFLICT_STABLE_RESET_SECONDS)
+    if _conflict_started_at is not None:
+        _conflict_started_at = None
+        _conflict_retry_number = 0
+        logger.info("Telegram polling conflict cleared after stable polling")
+
+
+def _wait_after_polling_conflict() -> None:
+    """Back off between polling conflicts and stop after ten minutes."""
+    global _conflict_started_at, _conflict_retry_number
+    now = time.monotonic()
+    if _conflict_started_at is None:
+        _conflict_started_at = now
+    elapsed = now - _conflict_started_at
+    if elapsed >= CONFLICT_TIMEOUT_SECONDS:
+        logger.critical(
+            "Telegram polling conflict lasted more than 10 minutes; exiting so the duplicate "
+            "poller can be removed"
+        )
+        raise SystemExit(75)
+
+    delay_index = min(_conflict_retry_number, len(CONFLICT_RETRY_DELAYS_SECONDS) - 1)
+    delay = min(
+        CONFLICT_RETRY_DELAYS_SECONDS[delay_index],
+        CONFLICT_TIMEOUT_SECONDS - elapsed,
+    )
+    logger.warning(
+        "Another instance is polling, waiting %ss (conflict duration %.0f/600s)",
+        int(delay),
+        elapsed,
+    )
+    time.sleep(delay)
+    _conflict_retry_number += 1
+
+
 async def on_error(update: object, context) -> None:
     """Keep polling alive and make handler failures visible in workflow logs."""
     error = context.error
+    if isinstance(error, Conflict):
+        _record_polling_conflict(getattr(context, "application", None))
+        return
     if isinstance(error, NetworkError):
         _report_network_issue("Telegram polling is temporarily unavailable", error)
         return
@@ -170,6 +229,10 @@ async def post_init(app: Application) -> None:
         _sync_bot_metadata(app.bot),
         name="telegram-metadata-sync",
     )
+    app.bot_data["conflict_reset_task"] = asyncio.create_task(
+        _reset_conflict_state_after_stable_polling(),
+        name="telegram-conflict-reset",
+    )
     logger.info(
         "BOT FULLY OPERATIONAL: Telegram API initialized; ready to poll "
         "(%d wallet(s) already generated)",
@@ -183,6 +246,10 @@ async def post_shutdown(app: Application) -> None:
     if metadata_task and not metadata_task.done():
         metadata_task.cancel()
         await asyncio.gather(metadata_task, return_exceptions=True)
+    conflict_reset_task = app.bot_data.pop("conflict_reset_task", None)
+    if conflict_reset_task and not conflict_reset_task.done():
+        conflict_reset_task.cancel()
+        await asyncio.gather(conflict_reset_task, return_exceptions=True)
     await close_pool()
     from bot.market import close_http_client as close_market_client
     from bot.solana import close_http_client as close_solana_client
@@ -242,6 +309,7 @@ def build_application(token: str) -> Application:
 
 
 def main() -> None:
+    global _conflict_seen_this_attempt
     logger.info("WORKSPACE START: Telegram bot process started")
     try:
         bot_token = load_telegram_bot_token()
@@ -254,6 +322,7 @@ def main() -> None:
     while True:
         started_at = time.monotonic()
         startup_attempt += 1
+        _conflict_seen_this_attempt = False
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
@@ -265,11 +334,18 @@ def main() -> None:
             app.run_polling(
                 allowed_updates=Update.ALL_TYPES,
                 drop_pending_updates=False,
-                bootstrap_retries=-1,
+                bootstrap_retries=0,
                 close_loop=False,
             )
+            if _conflict_seen_this_attempt:
+                _wait_after_polling_conflict()
+                continue
             logger.info("Telegram polling stopped cleanly")
             return
+        except Conflict:
+            _record_polling_conflict()
+            _wait_after_polling_conflict()
+            continue
         except NetworkError as exc:
             delay = 2 if time.monotonic() - started_at >= 60 else retry_delay
             _report_network_issue(

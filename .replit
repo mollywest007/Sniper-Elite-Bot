@@ -18,3 +18,8 @@ args = "printf '%s\\n' 'The Telegram Bot runs in its published VM. Workspace pol
 deploymentTarget = "vm"
 run = ["bash", "scripts/start-telegram-bot.sh"]
 ignorePorts = false
+
+[userenv]
+
+[userenv.production]
+REPLIT_DEPLOYMENT = "1"

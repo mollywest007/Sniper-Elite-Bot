@@ -3,13 +3,18 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
-SCRIPT_PATH="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 LOCK_FILE="/tmp/phase-snipe-telegram-bot.lock"
 STARTUP_LOG="$ROOT_DIR/generated-artifacts/telegram-startup.log"
-BOOT_WAIT_ATTEMPTS=60
-BOOT_WAIT_SECONDS=3
+TOKEN_WAIT_ATTEMPTS=20
+TOKEN_WAIT_SECONDS=3
 UV_BIN="$(command -v uv 2>/dev/null || true)"
 PYTHON_BIN="$ROOT_DIR/.pythonlibs/bin/python"
+IS_DEPLOYMENT=false
+
+if [[ -n "${REPLIT_DEPLOYMENT:-}" && "${REPLIT_DEPLOYMENT,,}" != "false" \
+  && "${REPLIT_DEPLOYMENT}" != "0" ]]; then
+  IS_DEPLOYMENT=true
+fi
 
 mkdir -p "$(dirname -- "$STARTUP_LOG")" 2>/dev/null || true
 
@@ -21,25 +26,13 @@ startup_log() {
 }
 
 mode="${1:-workflow}"
-case "$mode" in
-  --boot)
-    startup_log "WORKSPACE BOOT: onBoot launcher executed"
-    # Return from the boot hook quickly; the child waits for Secrets and owns
-    # the same lock used by the foreground Run workflow.
-    setsid nohup bash "$SCRIPT_PATH" --boot-child </dev/null >/dev/null 2>&1 &
-    startup_log "BOOT SUPERVISOR STARTED (pid=$!)"
-    exit 0
-    ;;
-  workflow|--boot-child)
-    ;;
-  *)
-    startup_log "STARTUP FAILED: unknown startup mode $mode"
-    exit 64
-    ;;
-esac
+if [[ "$mode" != "workflow" ]]; then
+  startup_log "STARTUP FAILED: unsupported startup mode $mode"
+  exit 64
+fi
 
-if [[ "$mode" == "--boot-child" ]]; then
-  startup_log "WORKSPACE START: Telegram Bot boot child started"
+if [[ "$IS_DEPLOYMENT" == true ]]; then
+  startup_log "DEPLOYMENT START: Telegram Bot process launched"
 else
   startup_log "WORKSPACE START: Telegram Bot workflow command executed"
 fi
@@ -66,12 +59,17 @@ if [[ -z "$UV_BIN" ]]; then
   exit 127
 fi
 
-# A boot hook may start before Replit injects Secrets. Check both the current
-# environment and a fresh login shell, without ever printing the token.
-for ((attempt = 1; attempt <= BOOT_WAIT_ATTEMPTS; attempt++)); do
-  token="${BOT_TOKEN:-${TELEGRAM_BOT_TOKEN:-}}"
-  token_source="launcher environment"
-  if [[ -z "$token" ]]; then
+# Wait briefly for deployment secret injection; never read token files.
+for ((attempt = 1; attempt <= TOKEN_WAIT_ATTEMPTS; attempt++)); do
+  if [[ "$IS_DEPLOYMENT" == true ]]; then
+    token="${TELEGRAM_BOT_TOKEN:-}"
+    token_source="deployment environment"
+  else
+    token="${BOT_TOKEN:-${TELEGRAM_BOT_TOKEN:-}}"
+    token_source="workspace environment"
+  fi
+
+  if [[ -z "$token" && "$IS_DEPLOYMENT" == false ]]; then
     token="$(
       bash -lc 'printf "%s" "${BOT_TOKEN:-${TELEGRAM_BOT_TOKEN:-}}"' 2>/dev/null
     )"
@@ -81,18 +79,22 @@ for ((attempt = 1; attempt <= BOOT_WAIT_ATTEMPTS; attempt++)); do
   if [[ -n "$token" ]]; then
     export BOT_TOKEN="$token"
     unset token
-    startup_log "SECRET FOUND (source=$token_source; attempt=$attempt/$BOOT_WAIT_ATTEMPTS)"
+    startup_log "SECRET FOUND (source=$token_source; attempt=$attempt/$TOKEN_WAIT_ATTEMPTS)"
     break
   fi
 
-  startup_log "SECRET NOT YET AVAILABLE (attempt=$attempt/$BOOT_WAIT_ATTEMPTS)"
-  if (( attempt < BOOT_WAIT_ATTEMPTS )); then
-    sleep "$BOOT_WAIT_SECONDS"
+  startup_log "SECRET NOT YET AVAILABLE (attempt=$attempt/$TOKEN_WAIT_ATTEMPTS)"
+  if (( attempt < TOKEN_WAIT_ATTEMPTS )); then
+    sleep "$TOKEN_WAIT_SECONDS"
   fi
 done
 
 if [[ -z "${BOT_TOKEN:-}" ]]; then
-  startup_log "STARTUP FAILED: Telegram token was unavailable after $((BOOT_WAIT_ATTEMPTS * BOOT_WAIT_SECONDS)) seconds"
+  if [[ "$IS_DEPLOYMENT" == true ]]; then
+    startup_log "STARTUP FAILED: TELEGRAM_BOT_TOKEN was unavailable after $((TOKEN_WAIT_ATTEMPTS * TOKEN_WAIT_SECONDS)) seconds"
+  else
+    startup_log "STARTUP FAILED: Telegram bot token was unavailable after $((TOKEN_WAIT_ATTEMPTS * TOKEN_WAIT_SECONDS)) seconds"
+  fi
   exit 78
 fi
 
@@ -105,13 +107,13 @@ done
 
 startup_log "ENVIRONMENT CHECK PASSED (DATABASE_URL present; token is validated by the bot process; Python selector=$PYTHON_SELECTOR)"
 
-if [[ $# -gt 1 ]]; then
-  startup_log "STARTUP FAILED: unexpected additional startup arguments"
-  exit 64
-fi
-
 export PATH="$ROOT_DIR/.pythonlibs/bin:$(dirname -- "$UV_BIN"):$PATH"
 cd "$ROOT_DIR/artifacts/telegram-bot"
+
+if [[ "$IS_DEPLOYMENT" == true ]]; then
+  startup_log "DEPLOYMENT MODE: workspace lock and stale-process cleanup are disabled"
+  exec "$UV_BIN" run --project "$ROOT_DIR" --python "$PYTHON_SELECTOR" --locked python main.py
+fi
 
 flock -n -E 99 "$LOCK_FILE" bash -c '
   uv_bin="$1"
