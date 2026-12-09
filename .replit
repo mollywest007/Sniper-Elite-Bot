@@ -1,4 +1,4 @@
-modules = ["nodejs-20", "python-3.11"]
+modules = ["nodejs-20", "python-3.11", "postgresql-16"]
 
 [workflows]
 runButton = "Telegram Bot (VM service)"
@@ -28,3 +28,6 @@ externalPort = 80
 [userenv.production]
 REPLIT_DEPLOYMENT = "1"
 PORT = "3000"
+
+[nix]
+channel = "stable-25_05"
