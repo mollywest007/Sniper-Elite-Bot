@@ -1,11 +1,10 @@
 modules = ["nodejs-20", "python-3.11"]
-onBoot = "bash scripts/start-telegram-bot.sh --boot"
 
 [workflows]
-runButton = "Telegram Bot"
+runButton = "Telegram Bot (VM service)"
 
 [[workflows.workflow]]
-name = "Telegram Bot"
+name = "Telegram Bot (VM service)"
 author = "agent"
 
 [workflows.workflow.metadata]
@@ -13,4 +12,8 @@ outputType = "console"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "bash scripts/start-telegram-bot.sh"
+args = "printf '%s\\n' 'The Telegram Bot runs in its published VM. Workspace polling is disabled to prevent duplicate Telegram sessions.'"
+
+[deployment]
+deploymentTarget = "vm"
+run = ["bash", "scripts/start-telegram-bot.sh"]
