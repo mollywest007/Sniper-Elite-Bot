@@ -6,6 +6,7 @@
 .cache
 generated-artifacts
 /restore-production.sql
+/run-production-restore.sh
 /.bot_token
 /.pythonlibs
 /.venv

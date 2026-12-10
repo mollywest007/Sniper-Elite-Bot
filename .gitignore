@@ -33,6 +33,7 @@ node_modules
 /coverage
 /generated-artifacts/
 /restore-production.sql
+/run-production-restore.sh
 /libpeerconnection.log
 npm-debug.log
 yarn-error.log
