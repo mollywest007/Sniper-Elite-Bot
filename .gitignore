@@ -32,6 +32,7 @@ node_modules
 /connect.lock
 /coverage
 /generated-artifacts/
+/restore-production.sql
 /libpeerconnection.log
 npm-debug.log
 yarn-error.log

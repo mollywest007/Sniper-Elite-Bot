@@ -5,6 +5,7 @@
 .local
 .cache
 generated-artifacts
+/restore-production.sql
 /.bot_token
 /.pythonlibs
 /.venv
