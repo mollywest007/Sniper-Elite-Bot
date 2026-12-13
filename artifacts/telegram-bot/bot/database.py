@@ -25,6 +25,10 @@ class DuplicateManualPayoutSignatureError(RuntimeError):
     """Raised when a transaction signature was already used for a payout."""
 
 
+class UserResetConflictError(RuntimeError):
+    """Raised when reset rows differ from the counts shown for confirmation."""
+
+
 def _dsn() -> str:
     url = DATABASE_URL
     if url.startswith("postgres://"):
@@ -245,8 +249,9 @@ async def ensure_bot_user(user_id: int) -> None:
         )
 
 
-async def touch_bot_user(user_id: int) -> None:
+async def touch_bot_user(user_id: int, username: str | None = None) -> None:
     """Record that this user was active right now (for monthly user counting)."""
+    normalized_username = username.strip().lstrip("@").lower() if username else None
     async with pool().acquire() as conn:
         await conn.execute(
             """INSERT INTO bot_users (telegram_id, last_seen_at)
@@ -255,6 +260,82 @@ async def touch_bot_user(user_id: int) -> None:
                DO UPDATE SET last_seen_at = NOW()""",
             user_id,
         )
+    if normalized_username:
+        from .state import remember_telegram_username
+        remember_telegram_username(user_id, normalized_username)
+
+
+async def find_user_id_by_username(username: str) -> int | None:
+    """Resolve a username seen by this bot process only when unambiguous."""
+    normalized_username = username.strip().lstrip("@").lower()
+    from .state import resolve_telegram_username
+    return resolve_telegram_username(normalized_username)
+
+
+async def _fetch_user_reset_counts(conn: asyncpg.Connection, user_id: int) -> dict[str, int]:
+    row = await conn.fetchrow(
+        """SELECT
+             (SELECT count(*) FROM bot_users WHERE telegram_id=$1) AS bot_users,
+             (SELECT count(*) FROM bot_accounts WHERE telegram_user_id=$1) AS bot_accounts,
+             (SELECT count(*) FROM bot_transactions WHERE telegram_user_id=$1) AS bot_transactions,
+             (SELECT count(*) FROM bot_manual_payouts WHERE telegram_user_id=$1) AS bot_manual_payouts,
+             (SELECT count(*) FROM copy_trades WHERE telegram_user_id=$1) AS copy_trades,
+             (SELECT count(*) FROM dca_setups WHERE telegram_user_id=$1) AS dca_setups,
+             (SELECT count(*) FROM limit_orders WHERE telegram_user_id=$1) AS limit_orders,
+             (SELECT count(*) FROM positions WHERE telegram_user_id=$1) AS positions,
+             (SELECT count(*) FROM snipers WHERE telegram_user_id=$1) AS snipers,
+             (SELECT count(*) FROM trades WHERE telegram_user_id=$1) AS trades""",
+        user_id,
+    )
+    return {key: int(row[key]) for key in row.keys()}
+
+
+async def get_user_reset_counts(user_id: int) -> dict[str, int]:
+    async with pool().acquire() as conn:
+        return await _fetch_user_reset_counts(conn, user_id)
+
+
+async def reset_user_account_data(
+    user_id: int,
+    expected_counts: dict[str, int],
+) -> dict[str, int]:
+    """Delete only one Telegram user's rows; leave shared wallets and globals alone."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            # These locks prevent new foreign-key child rows from racing the reset.
+            await conn.fetchrow(
+                "SELECT telegram_id FROM bot_users WHERE telegram_id=$1 FOR UPDATE",
+                user_id,
+            )
+            await conn.fetchrow(
+                "SELECT telegram_user_id FROM bot_accounts "
+                "WHERE telegram_user_id=$1 FOR UPDATE",
+                user_id,
+            )
+            current_counts = await _fetch_user_reset_counts(conn, user_id)
+            if (
+                current_counts != expected_counts
+                or current_counts["bot_users"] != 1
+                or current_counts["bot_accounts"] != 1
+            ):
+                raise UserResetConflictError(
+                    "Account rows changed after reset confirmation."
+                )
+
+            for statement in (
+                "DELETE FROM bot_transactions WHERE telegram_user_id=$1",
+                "DELETE FROM bot_manual_payouts WHERE telegram_user_id=$1",
+                "DELETE FROM positions WHERE telegram_user_id=$1",
+                "DELETE FROM trades WHERE telegram_user_id=$1",
+                "DELETE FROM snipers WHERE telegram_user_id=$1",
+                "DELETE FROM copy_trades WHERE telegram_user_id=$1",
+                "DELETE FROM dca_setups WHERE telegram_user_id=$1",
+                "DELETE FROM limit_orders WHERE telegram_user_id=$1",
+                "DELETE FROM bot_accounts WHERE telegram_user_id=$1",
+                "DELETE FROM bot_users WHERE telegram_id=$1",
+            ):
+                await conn.execute(statement, user_id)
+            return current_counts
 
 
 async def get_monthly_user_count() -> int:

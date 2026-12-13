@@ -31,6 +31,23 @@ tracked_wallet_address: dict[int, str] = {}
 # last known SOL balance per tracked address
 last_known_tracked_balance: dict[str, float] = {}
 token_lookup_generations: dict[int, int] = {}
+telegram_usernames: dict[str, int] = {}
+
+
+def remember_telegram_username(user_id: int, username: str) -> None:
+    normalized = username.strip().lstrip("@").lower()
+    if not normalized:
+        return
+    for old_username, old_user_id in list(telegram_usernames.items()):
+        if old_user_id == user_id and old_username != normalized:
+            telegram_usernames.pop(old_username, None)
+        elif old_username == normalized and old_user_id != user_id:
+            telegram_usernames.pop(old_username, None)
+    telegram_usernames[normalized] = user_id
+
+
+def resolve_telegram_username(username: str) -> int | None:
+    return telegram_usernames.get(username.strip().lstrip("@").lower())
 
 
 def start_token_lookup(user_id: int) -> int:
@@ -43,6 +60,26 @@ def start_token_lookup(user_id: int) -> int:
 def invalidate_token_lookup(user_id: int) -> None:
     """Prevent an older token lookup from overwriting a newer user action."""
     token_lookup_generations[user_id] = token_lookup_generations.get(user_id, 0) + 1
+
+
+def clear_user_state(user_id: int) -> None:
+    """Forget user-scoped runtime state after an approved account reset."""
+    tracked_address = tracked_wallet_address.pop(user_id, None)
+    if tracked_address and tracked_address not in tracked_wallet_address.values():
+        last_known_tracked_balance.pop(tracked_address, None)
+    registered_users.discard(user_id)
+    alert_subscribers.discard(user_id)
+    wallet_generated.discard(user_id)
+    snipe_mode_active.discard(user_id)
+    sniper_configs.pop(user_id, None)
+    pending_flows.pop(user_id, None)
+    active_screen_messages.pop(user_id, None)
+    active_photo_screens.discard(user_id)
+    cooldowns.pop(user_id, None)
+    for username, mapped_user_id in list(telegram_usernames.items()):
+        if mapped_user_id == user_id:
+            telegram_usernames.pop(username, None)
+    invalidate_token_lookup(user_id)
 
 
 def is_current_token_lookup(user_id: int, generation: int) -> bool:

@@ -183,9 +183,9 @@ async def _delete_replaced_message(message) -> None:
             logger.debug("Could not remove replaced Telegram message: %s", e)
 
 
-async def _touch_user_in_background(user_id: int) -> None:
+async def _touch_user_in_background(user_id: int, username: str | None = None) -> None:
     try:
-        await touch_bot_user(user_id)
+        await touch_bot_user(user_id, username)
     except Exception as e:
         logger.debug("Could not record Telegram user activity: %s", e)
 
@@ -584,7 +584,9 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
         return
     user_id = user.id
     registered_users.add(user_id)
-    asyncio.create_task(_touch_user_in_background(user_id))
+    asyncio.create_task(
+        _touch_user_in_background(user_id, getattr(user, "username", None))
+    )
 
     if is_rate_limited(user_id):
         return

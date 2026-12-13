@@ -27,7 +27,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     wallet_value = None
     if user.id in wallet_generated:
         _, valuation = await asyncio.gather(
-            touch_bot_user(user.id),
+            touch_bot_user(user.id, getattr(user, "username", None)),
             get_wallet_valuation(
                 user.id,
                 ensure_user=False,
@@ -36,7 +36,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         )
         wallet_value = valuation["total_value"]
     else:
-        await touch_bot_user(user.id)
+        await touch_bot_user(user.id, getattr(user, "username", None))
     await send_dashboard(update.message, user.id, wallet_value, force_media=True)
     logger.info("User %s started bot", user.id)
 
@@ -51,7 +51,7 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     wallet_value = None
     if user.id in wallet_generated:
         _, valuation = await asyncio.gather(
-            touch_bot_user(user.id),
+            touch_bot_user(user.id, getattr(user, "username", None)),
             get_wallet_valuation(
                 user.id,
                 ensure_user=False,
@@ -60,7 +60,7 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         )
         wallet_value = valuation["total_value"]
     else:
-        await touch_bot_user(user.id)
+        await touch_bot_user(user.id, getattr(user, "username", None))
     await send_dashboard(update.message, user.id, wallet_value, force_media=True)
 
 
@@ -72,7 +72,7 @@ async def cmd_wallet(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if is_rate_limited(user.id):
         return
     if user.id not in wallet_generated:
-        await touch_bot_user(user.id)
+        await touch_bot_user(user.id, getattr(user, "username", None))
         await _reply(
             update,
             user.id,
@@ -82,7 +82,7 @@ async def cmd_wallet(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         )
         return
     _, valuation = await asyncio.gather(
-        touch_bot_user(user.id),
+        touch_bot_user(user.id, getattr(user, "username", None)),
         get_wallet_valuation(
             user.id,
             ensure_user=False,
