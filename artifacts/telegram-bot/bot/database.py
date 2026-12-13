@@ -80,7 +80,9 @@ async def seed() -> None:
                 telegram_id BIGINT PRIMARY KEY,
                 wallet_generated BOOLEAN NOT NULL DEFAULT FALSE,
                 first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                username TEXT,
+                username_checked_at TIMESTAMPTZ
             )"""
         )
         await conn.execute(
@@ -249,26 +251,67 @@ async def ensure_bot_user(user_id: int) -> None:
         )
 
 
+def _normalize_telegram_username(username: str | None) -> str | None:
+    normalized = username.strip().lstrip("@").lower() if username else None
+    return normalized or None
+
+
 async def touch_bot_user(user_id: int, username: str | None = None) -> None:
-    """Record that this user was active right now (for monthly user counting)."""
-    normalized_username = username.strip().lstrip("@").lower() if username else None
+    """Record recent activity and the user's current Telegram username."""
+    normalized_username = _normalize_telegram_username(username)
     async with pool().acquire() as conn:
         await conn.execute(
-            """INSERT INTO bot_users (telegram_id, last_seen_at)
-               VALUES ($1, NOW())
+            """INSERT INTO bot_users
+                   (telegram_id, last_seen_at, username, username_checked_at)
+               VALUES ($1, NOW(), $2, NOW())
                ON CONFLICT (telegram_id)
-               DO UPDATE SET last_seen_at = NOW()""",
-            user_id,
+               DO UPDATE SET
+                   last_seen_at = NOW(),
+                   username = EXCLUDED.username,
+                   username_checked_at = NOW()""",
+            user_id, normalized_username,
         )
-    from .state import remember_telegram_username
-    remember_telegram_username(user_id, normalized_username)
 
 
-async def find_user_id_by_username(username: str) -> int | None:
-    """Resolve a username seen by this bot process only when unambiguous."""
-    normalized_username = username.strip().lstrip("@").lower()
-    from .state import resolve_telegram_username
-    return resolve_telegram_username(normalized_username)
+async def get_user_ids_pending_username_backfill() -> list[int]:
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT telegram_id FROM bot_users
+               WHERE username_checked_at IS NULL
+               ORDER BY telegram_id"""
+        )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def save_backfilled_telegram_username(
+    user_id: int,
+    username: str | None,
+) -> bool:
+    """Save a reachable user's current username without touching other fields."""
+    normalized_username = _normalize_telegram_username(username)
+    async with pool().acquire() as conn:
+        result = await conn.execute(
+            """UPDATE bot_users
+               SET username=$1, username_checked_at=NOW()
+               WHERE telegram_id=$2 AND username_checked_at IS NULL""",
+            normalized_username, user_id,
+        )
+    return result.endswith(" 1")
+
+
+async def find_user_ids_by_username(username: str) -> list[int]:
+    """Return every exact, case-normalized username match; never choose implicitly."""
+    normalized_username = _normalize_telegram_username(username)
+    if not normalized_username:
+        return []
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT telegram_id FROM bot_users
+               WHERE username=$1
+               ORDER BY telegram_id""",
+            normalized_username,
+        )
+    return [int(row["telegram_id"]) for row in rows]
 
 
 async def _fetch_user_reset_counts(conn: asyncpg.Connection, user_id: int) -> dict[str, int]:

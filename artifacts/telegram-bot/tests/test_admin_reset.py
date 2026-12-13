@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from bot.handlers.admin import (
     cmd_resetuser,
     handle_admin_reset_callback,
+    parse_target_telegram_id,
     normalize_target_username,
 )
 from bot import database
@@ -22,8 +23,6 @@ from bot.state import (
     sniper_configs,
     token_lookup_generations,
     tracked_wallet_address,
-    remember_telegram_username,
-    resolve_telegram_username,
     wallet_generated,
 )
 
@@ -46,7 +45,9 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.owner_id = 1001
 
-    def test_normalize_target_accepts_telegram_links(self):
+    def test_normalize_target_accepts_plain_at_and_link_usernames(self):
+        self.assertEqual(normalize_target_username("senpaipl9l"), "senpaipl9l")
+        self.assertEqual(normalize_target_username("@SenPaIpl9L"), "senpaipl9l")
         self.assertEqual(
             normalize_target_username("<t.me/aliymolly >"),
             "aliymolly",
@@ -56,6 +57,11 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
             "aliymolly",
         )
         self.assertIsNone(normalize_target_username("t.me/aliymolly/other"))
+
+    def test_parse_target_accepts_positive_numeric_telegram_ids(self):
+        self.assertEqual(parse_target_telegram_id("7118409704"), 7118409704)
+        self.assertIsNone(parse_target_telegram_id("0"))
+        self.assertIsNone(parse_target_telegram_id("@7118409704"))
 
     async def test_non_owner_is_ignored_without_database_or_reply(self):
         message = SimpleNamespace(reply_text=AsyncMock())
@@ -68,7 +74,7 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch("bot.handlers.admin.BOT_ADMIN_TELEGRAM_ID", self.owner_id),
-            patch("bot.handlers.admin.find_user_id_by_username", new_callable=AsyncMock) as lookup,
+            patch("bot.handlers.admin.find_user_ids_by_username", new_callable=AsyncMock) as lookup,
         ):
             await cmd_resetuser(update, context)
 
@@ -89,9 +95,9 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch("bot.handlers.admin.BOT_ADMIN_TELEGRAM_ID", self.owner_id),
             patch(
-                "bot.handlers.admin.find_user_id_by_username",
+                "bot.handlers.admin.find_user_ids_by_username",
                 new_callable=AsyncMock,
-                return_value=9876,
+                return_value=[9876],
             ),
             patch(
                 "bot.handlers.admin.get_user_reset_counts",
@@ -108,6 +114,92 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(markup.inline_keyboard[0]), 2)
         self.assertTrue(markup.inline_keyboard[0][0].callback_data.startswith("adminreset:confirm:"))
 
+    async def test_duplicate_username_shows_all_ids_without_previewing_a_reset(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=self.owner_id, username="owner"),
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=message,
+        )
+        context = SimpleNamespace(
+            args=["@SenPaIpl9L"],
+            application=SimpleNamespace(bot_data={}),
+        )
+        with (
+            patch("bot.handlers.admin.BOT_ADMIN_TELEGRAM_ID", self.owner_id),
+            patch(
+                "bot.handlers.admin.find_user_ids_by_username",
+                new_callable=AsyncMock,
+                return_value=[111, 222],
+            ),
+            patch(
+                "bot.handlers.admin.get_user_reset_counts",
+                new_callable=AsyncMock,
+            ) as counts,
+        ):
+            await cmd_resetuser(update, context)
+
+        self.assertIn("111, 222", message.reply_text.await_args.args[0])
+        counts.assert_not_awaited()
+        self.assertEqual(context.application.bot_data, {})
+
+    async def test_missing_username_reports_no_match_without_guessing(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=self.owner_id, username="owner"),
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=message,
+        )
+        context = SimpleNamespace(
+            args=["senpaipl9l"],
+            application=SimpleNamespace(bot_data={}),
+        )
+        with (
+            patch("bot.handlers.admin.BOT_ADMIN_TELEGRAM_ID", self.owner_id),
+            patch(
+                "bot.handlers.admin.find_user_ids_by_username",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "bot.handlers.admin.get_user_reset_counts",
+                new_callable=AsyncMock,
+            ) as counts,
+        ):
+            await cmd_resetuser(update, context)
+
+        self.assertIn("No saved account", message.reply_text.await_args.args[0])
+        counts.assert_not_awaited()
+
+    async def test_numeric_id_uses_exact_target_without_username_lookup(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=self.owner_id, username="owner"),
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=message,
+        )
+        context = SimpleNamespace(
+            args=["9876"],
+            application=SimpleNamespace(bot_data={}),
+        )
+        with (
+            patch("bot.handlers.admin.BOT_ADMIN_TELEGRAM_ID", self.owner_id),
+            patch(
+                "bot.handlers.admin.find_user_ids_by_username",
+                new_callable=AsyncMock,
+            ) as lookup,
+            patch(
+                "bot.handlers.admin.get_user_reset_counts",
+                new_callable=AsyncMock,
+                return_value=RESET_COUNTS,
+            ) as counts,
+        ):
+            await cmd_resetuser(update, context)
+
+        lookup.assert_not_awaited()
+        counts.assert_awaited_once_with(9876)
+        self.assertIn("Reset ID 9876?", message.reply_text.await_args.args[0])
+
     async def test_confirm_resets_target_and_clears_only_its_runtime_state(self):
         target_id = 9876
         token = "confirm-token"
@@ -115,7 +207,7 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
             token: {
                 "owner_id": self.owner_id,
                 "target_id": target_id,
-                "username": "aliymolly",
+                "display_target": "@aliymolly",
                 "counts": RESET_COUNTS,
                 "expires_at": float("inf"),
             }
@@ -145,7 +237,6 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
         tracked_wallet_address[target_id] = "some-address"
         tracked_wallet_address[5555] = "some-address"
         last_known_tracked_balance["some-address"] = 12.0
-        remember_telegram_username(target_id, "aliymolly")
         previous_generation = token_lookup_generations.get(target_id, 0)
 
         try:
@@ -169,7 +260,6 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(target_id, active_photo_screens)
             self.assertNotIn(target_id, cooldowns)
             self.assertNotIn(target_id, tracked_wallet_address)
-            self.assertIsNone(resolve_telegram_username("aliymolly"))
             self.assertEqual(last_known_tracked_balance["some-address"], 12.0)
             self.assertGreater(token_lookup_generations[target_id], previous_generation)
             query.edit_message_text.assert_awaited_once()
@@ -177,7 +267,6 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
             clear_user_state(target_id)
             tracked_wallet_address.pop(5555, None)
             last_known_tracked_balance.pop("some-address", None)
-            remember_telegram_username(target_id, None)
             token_lookup_generations.pop(target_id, None)
 
     async def test_non_owner_cannot_confirm_reset(self):

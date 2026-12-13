@@ -31,22 +31,6 @@ tracked_wallet_address: dict[int, str] = {}
 # last known SOL balance per tracked address
 last_known_tracked_balance: dict[str, float] = {}
 token_lookup_generations: dict[int, int] = {}
-telegram_usernames: dict[str, int] = {}
-
-
-def remember_telegram_username(user_id: int, username: str | None) -> None:
-    normalized = username.strip().lstrip("@").lower() if username else None
-    for old_username, old_user_id in list(telegram_usernames.items()):
-        if old_user_id == user_id:
-            telegram_usernames.pop(old_username, None)
-        elif old_username == normalized and old_user_id != user_id:
-            telegram_usernames.pop(old_username, None)
-    if normalized:
-        telegram_usernames[normalized] = user_id
-
-
-def resolve_telegram_username(username: str) -> int | None:
-    return telegram_usernames.get(username.strip().lstrip("@").lower())
 
 
 def start_token_lookup(user_id: int) -> int:
@@ -75,9 +59,6 @@ def clear_user_state(user_id: int) -> None:
     active_screen_messages.pop(user_id, None)
     active_photo_screens.discard(user_id)
     cooldowns.pop(user_id, None)
-    for username, mapped_user_id in list(telegram_usernames.items()):
-        if mapped_user_id == user_id:
-            telegram_usernames.pop(username, None)
     invalidate_token_lookup(user_id)
 
 

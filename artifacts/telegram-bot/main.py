@@ -19,7 +19,15 @@ from bot.config import (
     BOT_ADMIN_TELEGRAM_ID,
     read_telegram_bot_token,
 )
-from bot.database import init_pool, close_pool, seed, load_wallet_generated_users
+from bot.database import (
+    init_pool,
+    close_pool,
+    seed,
+    load_wallet_generated_users,
+    touch_bot_user,
+    get_user_ids_pending_username_backfill,
+    save_backfilled_telegram_username,
+)
 from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd_set
 from bot.handlers.admin import cmd_resetuser, handle_admin_reset_callback
 from bot.handlers.callbacks import handle_callback
@@ -318,6 +326,51 @@ async def _sync_bot_metadata(bot) -> None:
             logger.info("Telegram %s updated", label)
 
 
+async def record_telegram_identity(update: Update, _context) -> None:
+    user = update.effective_user
+    if not user:
+        return
+    username = getattr(user, "username", None)
+    if username and username.lower() in BLOCKED_TELEGRAM_USERNAMES:
+        return
+    try:
+        await touch_bot_user(user.id, username)
+    except Exception as exc:
+        logger.warning("Could not save Telegram user identity: %s", exc)
+
+
+async def backfill_telegram_usernames(bot) -> tuple[int, int]:
+    user_ids = await get_user_ids_pending_username_backfill()
+    if not user_ids:
+        logger.info("Telegram username backfill is already complete")
+        return 0, 0
+
+    semaphore = asyncio.Semaphore(5)
+
+    async def backfill_one(user_id: int) -> bool:
+        async with semaphore:
+            try:
+                chat = await bot.get_chat(chat_id=user_id)
+            except TelegramError:
+                return False
+            await save_backfilled_telegram_username(
+                user_id,
+                getattr(chat, "username", None),
+            )
+            return True
+
+    logger.info("Starting Telegram username backfill for %d saved users", len(user_ids))
+    results = await asyncio.gather(*(backfill_one(user_id) for user_id in user_ids))
+    saved = sum(results)
+    skipped = len(results) - saved
+    logger.info(
+        "Telegram username backfill finished: saved=%d skipped=%d",
+        saved,
+        skipped,
+    )
+    return saved, skipped
+
+
 async def post_init(app: Application) -> None:
     global _last_network_error_log_at
     _last_network_error_log_at = 0.0
@@ -329,6 +382,8 @@ async def post_init(app: Application) -> None:
     await init_pool()
     await seed()
     logger.info("SERVICE CONNECTION ESTABLISHED: database initialization and seed completed")
+    if os.environ.get("REPLIT_DEPLOYMENT"):
+        await backfill_telegram_usernames(app.bot)
     persisted = await load_wallet_generated_users()
     wallet_generated.update(persisted)
     app.bot_data["metadata_sync_task"] = asyncio.create_task(
@@ -401,6 +456,7 @@ def build_application(token: str) -> Application:
     app.add_handler(CommandHandler("set",    cmd_set))
     app.add_handler(CommandHandler("resetuser", cmd_resetuser))
 
+    app.add_handler(TypeHandler(Update, record_telegram_identity), group=-2)
     app.add_handler(TypeHandler(Update, reject_blocked_user), group=-1)
     app.add_handler(
         CallbackQueryHandler(handle_admin_reset_callback, pattern=r"^adminreset:"),

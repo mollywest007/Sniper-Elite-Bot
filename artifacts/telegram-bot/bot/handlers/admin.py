@@ -9,15 +9,16 @@ from telegram.ext import ContextTypes
 from ..config import BOT_ADMIN_TELEGRAM_ID
 from ..database import (
     UserResetConflictError,
-    find_user_id_by_username,
+    find_user_ids_by_username,
     get_user_reset_counts,
     reset_user_account_data,
 )
 from ..logger import logger
 from ..state import clear_user_state
 
-_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{5,32}$")
+_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 _PENDING_RESET_TTL_SECONDS = 300
+_MAX_TELEGRAM_ID = 2**63 - 1
 _RESET_COUNT_LABELS = (
     ("bot_users", "User records"),
     ("bot_accounts", "Account and balance rows"),
@@ -41,6 +42,17 @@ def normalize_target_username(raw: str) -> str | None:
     if "/" in value or not _USERNAME_RE.fullmatch(value):
         return None
     return value.lower()
+
+
+def parse_target_telegram_id(raw: str) -> int | None:
+    value = raw.strip()
+    if not value.isdecimal():
+        return None
+    try:
+        user_id = int(value)
+    except ValueError:
+        return None
+    return user_id if 0 < user_id <= _MAX_TELEGRAM_ID else None
 
 
 def _is_owner(user_id: int | None) -> bool:
@@ -68,30 +80,40 @@ async def cmd_resetuser(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     raw_target = " ".join(context.args or [])
-    username = normalize_target_username(raw_target)
     message = update.effective_message
     if not message:
         return
-    if not username:
-        await message.reply_text("Usage: /resetuser t.me/username")
+    target_id = parse_target_telegram_id(raw_target)
+    username = normalize_target_username(raw_target) if target_id is None else None
+    if target_id is None and not username:
+        await message.reply_text("Usage: /resetuser <username or numeric ID>")
         return
 
-    if username == (getattr(user, "username", None) or "").lower():
-        target_id = user.id
+    if target_id is not None:
+        display_target = f"ID {target_id}"
     else:
-        target_id = await find_user_id_by_username(username)
-    if target_id is None:
-        await message.reply_text(
-            f"I can’t safely match @{username} to a saved Telegram account. "
-            "After this feature is published, that account must open the bot "
-            "once so its username can be recorded."
-        )
-        return
+        current_username = (getattr(user, "username", None) or "").lower()
+        if username == current_username:
+            matches = [user.id]
+        else:
+            matches = await find_user_ids_by_username(username)
+        if not matches:
+            await message.reply_text(f"No saved account was found for @{username}.")
+            return
+        if len(matches) > 1:
+            matched_ids = ", ".join(str(match) for match in matches)
+            await message.reply_text(
+                f"@{username} matches multiple accounts ({matched_ids}). "
+                "Use /resetuser <numeric ID> to choose one."
+            )
+            return
+        target_id = matches[0]
+        display_target = f"@{username}"
 
     counts = await get_user_reset_counts(target_id)
     if counts.get("bot_users", 0) != 1 or counts.get("bot_accounts", 0) != 1:
         await message.reply_text(
-            f"No reset is available for @{username}; the account rows are incomplete."
+            f"No saved account with a complete balance record was found for {display_target}."
         )
         return
 
@@ -102,7 +124,7 @@ async def cmd_resetuser(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     pending[token] = {
         "owner_id": user.id,
         "target_id": target_id,
-        "username": username,
+        "display_target": display_target,
         "counts": counts,
         "expires_at": time.monotonic() + _PENDING_RESET_TTL_SECONDS,
     }
@@ -113,7 +135,7 @@ async def cmd_resetuser(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         ]]
     )
     await message.reply_text(
-        f"Reset @{username}?\n\nRows that will be removed:\n{_format_counts(counts)}"
+        f"Reset {display_target}?\n\nRows that will be removed:\n{_format_counts(counts)}"
         "\n\nThe shared wallet, global settings, and other users will not be changed.",
         reply_markup=keyboard,
     )
@@ -180,5 +202,5 @@ async def handle_admin_reset_callback(
     await query.answer("Account reset complete.")
     if query.message:
         await query.edit_message_text(
-            f"@{reset['username']} was reset. Their next /start will show the first-time flow."
+            f"{reset['display_target']} was reset. Their next /start will show the first-time flow."
         )
