@@ -48,6 +48,7 @@ and commands. There is no website or browser dashboard.
 - `/wallet` — view and manage the wallet
 - `/set` — configure buy amount, slippage, or priority fee
 - `/help` — show help and support information
+- `/resetuser <t.me/username>` — owner-only reset with a confirmation step
 
 ## Setup
 

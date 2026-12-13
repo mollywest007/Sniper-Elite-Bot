@@ -27,6 +27,7 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
             ) as start_readiness_server,
             patch("main.init_pool", new_callable=AsyncMock),
             patch("main.seed", new_callable=AsyncMock),
+            patch("main.BOT_ADMIN_TELEGRAM_ID", 123),
             patch(
                 "main.load_wallet_generated_users",
                 new_callable=AsyncMock,
@@ -48,6 +49,13 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
             "the arena. Buy, sell and snipe instantly. Exclusive realtime data and\n"
             "automation"
         )
+        self.assertEqual(bot.set_my_commands.await_count, 2)
+        default_scope_commands = bot.set_my_commands.await_args_list[0].args[0]
+        owner_scope_call = bot.set_my_commands.await_args_list[1]
+        owner_scope_commands = owner_scope_call.args[0]
+        self.assertNotIn("resetuser", [command.command for command in default_scope_commands])
+        self.assertIn("resetuser", [command.command for command in owner_scope_commands])
+        self.assertEqual(owner_scope_call.kwargs["scope"].chat_id, 123)
         self.assertEqual(
             BOT_SHORT_DESCRIPTION,
             "Best way to trade on Solana. Copy trade any wallet & trade faster + easier "

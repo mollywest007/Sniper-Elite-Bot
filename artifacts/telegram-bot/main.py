@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import os
 import time
-from telegram import BotCommand, Update
+from telegram import BotCommand, BotCommandScopeChat, Update
 from telegram.error import Conflict, NetworkError, TelegramError
 from telegram.ext import (
     ApplicationHandlerStop,
@@ -14,7 +14,11 @@ from telegram.ext import (
     filters,
 )
 from telegram.request import HTTPXRequest
-from bot.config import BLOCKED_TELEGRAM_USERNAMES, read_telegram_bot_token
+from bot.config import (
+    BLOCKED_TELEGRAM_USERNAMES,
+    BOT_ADMIN_TELEGRAM_ID,
+    read_telegram_bot_token,
+)
 from bot.database import init_pool, close_pool, seed, load_wallet_generated_users
 from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd_set
 from bot.handlers.admin import cmd_resetuser, handle_admin_reset_callback
@@ -275,20 +279,34 @@ async def reject_blocked_user(update: Update, context) -> None:
 
 
 async def _sync_bot_metadata(bot) -> None:
+    user_commands = [
+        BotCommand("start", "Open the sniper menu"),
+        BotCommand("menu", "Return to the main menu"),
+        BotCommand("wallet", "View and manage your wallet"),
+        BotCommand("set", "Configure buy amount, slippage or fee"),
+        BotCommand("help", "Show help and support info"),
+    ]
     updates = (
         ("short description", bot.set_my_short_description(BOT_SHORT_DESCRIPTION)),
         ("profile description", bot.set_my_description(BOT_PROFILE_DESCRIPTION)),
         (
             "command list",
-            bot.set_my_commands([
-                BotCommand("start", "Open the sniper menu"),
-                BotCommand("menu", "Return to the main menu"),
-                BotCommand("wallet", "View and manage your wallet"),
-                BotCommand("set", "Configure buy amount, slippage or fee"),
-                BotCommand("help", "Show help and support info"),
-            ]),
+            bot.set_my_commands(user_commands),
         ),
     )
+    if BOT_ADMIN_TELEGRAM_ID is not None:
+        updates += (
+            (
+                "owner command list",
+                bot.set_my_commands(
+                    [
+                        *user_commands,
+                        BotCommand("resetuser", "Reset one user's account data"),
+                    ],
+                    scope=BotCommandScopeChat(chat_id=BOT_ADMIN_TELEGRAM_ID),
+                ),
+            ),
+        )
     results = await asyncio.gather(
         *(request for _, request in updates),
         return_exceptions=True,
