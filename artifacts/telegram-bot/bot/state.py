@@ -34,16 +34,15 @@ token_lookup_generations: dict[int, int] = {}
 telegram_usernames: dict[str, int] = {}
 
 
-def remember_telegram_username(user_id: int, username: str) -> None:
-    normalized = username.strip().lstrip("@").lower()
-    if not normalized:
-        return
+def remember_telegram_username(user_id: int, username: str | None) -> None:
+    normalized = username.strip().lstrip("@").lower() if username else None
     for old_username, old_user_id in list(telegram_usernames.items()):
-        if old_user_id == user_id and old_username != normalized:
+        if old_user_id == user_id:
             telegram_usernames.pop(old_username, None)
         elif old_username == normalized and old_user_id != user_id:
             telegram_usernames.pop(old_username, None)
-    telegram_usernames[normalized] = user_id
+    if normalized:
+        telegram_usernames[normalized] = user_id
 
 
 def resolve_telegram_username(username: str) -> int | None:

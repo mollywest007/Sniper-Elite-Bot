@@ -22,6 +22,8 @@ from bot.state import (
     sniper_configs,
     token_lookup_generations,
     tracked_wallet_address,
+    remember_telegram_username,
+    resolve_telegram_username,
     wallet_generated,
 )
 
@@ -143,6 +145,7 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
         tracked_wallet_address[target_id] = "some-address"
         tracked_wallet_address[5555] = "some-address"
         last_known_tracked_balance["some-address"] = 12.0
+        remember_telegram_username(target_id, "aliymolly")
         previous_generation = token_lookup_generations.get(target_id, 0)
 
         try:
@@ -166,6 +169,7 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(target_id, active_photo_screens)
             self.assertNotIn(target_id, cooldowns)
             self.assertNotIn(target_id, tracked_wallet_address)
+            self.assertIsNone(resolve_telegram_username("aliymolly"))
             self.assertEqual(last_known_tracked_balance["some-address"], 12.0)
             self.assertGreater(token_lookup_generations[target_id], previous_generation)
             query.edit_message_text.assert_awaited_once()
@@ -173,6 +177,7 @@ class AdminResetTests(unittest.IsolatedAsyncioTestCase):
             clear_user_state(target_id)
             tracked_wallet_address.pop(5555, None)
             last_known_tracked_balance.pop("some-address", None)
+            remember_telegram_username(target_id, None)
             token_lookup_generations.pop(target_id, None)
 
     async def test_non_owner_cannot_confirm_reset(self):

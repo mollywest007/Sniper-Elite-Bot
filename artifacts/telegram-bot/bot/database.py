@@ -260,9 +260,8 @@ async def touch_bot_user(user_id: int, username: str | None = None) -> None:
                DO UPDATE SET last_seen_at = NOW()""",
             user_id,
         )
-    if normalized_username:
-        from .state import remember_telegram_username
-        remember_telegram_username(user_id, normalized_username)
+    from .state import remember_telegram_username
+    remember_telegram_username(user_id, normalized_username)
 
 
 async def find_user_id_by_username(username: str) -> int | None:
