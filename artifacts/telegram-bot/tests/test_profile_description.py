@@ -54,7 +54,11 @@ class TelegramProfileDescriptionTests(unittest.IsolatedAsyncioTestCase):
         owner_scope_call = bot.set_my_commands.await_args_list[1]
         owner_scope_commands = owner_scope_call.args[0]
         self.assertNotIn("resetuser", [command.command for command in default_scope_commands])
+        for command in ("setmin", "clearmin", "listmin"):
+            self.assertNotIn(command, [item.command for item in default_scope_commands])
         self.assertIn("resetuser", [command.command for command in owner_scope_commands])
+        for command in ("setmin", "clearmin", "listmin"):
+            self.assertIn(command, [item.command for item in owner_scope_commands])
         self.assertEqual(owner_scope_call.kwargs["scope"].chat_id, 123)
         self.assertEqual(
             BOT_SHORT_DESCRIPTION,

@@ -283,6 +283,11 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
                 return_value=10.0,
             ),
             patch(
+                "bot.handlers.callbacks.get_custom_snipe_minimum",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
                 "bot.handlers.callbacks.get_wallet",
                 new_callable=AsyncMock,
                 return_value={"id": 4},
@@ -300,7 +305,7 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
                 "bot.handlers.callbacks.execute_user_trade",
                 new_callable=AsyncMock,
                 return_value=41,
-            ),
+            ) as execute_trade,
             patch(
                 "bot.handlers.callbacks._edit",
                 new_callable=AsyncMock,
@@ -314,3 +319,4 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
             markup.inline_keyboard[0][0].callback_data,
             "portfolio:refresh:41",
         )
+        self.assertEqual(execute_trade.await_args.kwargs["minimum_balance_sol"], 4)

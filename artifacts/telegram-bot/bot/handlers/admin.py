@@ -1,6 +1,7 @@
 import re
 import secrets
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -9,18 +10,27 @@ from telegram.ext import ContextTypes
 from ..config import BOT_ADMIN_TELEGRAM_ID
 from ..database import (
     UserResetConflictError,
+    clear_custom_snipe_minimum,
     find_user_ids_by_username,
+    get_custom_snipe_minimum,
     get_user_reset_counts,
+    get_user_balance,
+    list_custom_snipe_minimums,
     reset_user_account_data,
+    set_custom_snipe_minimum,
 )
+from ..config import MINIMUM_SNIPE_BALANCE_SOL
 from ..logger import logger
 from ..state import clear_user_state
 
 _USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 _PENDING_RESET_TTL_SECONDS = 300
+_PENDING_MINIMUM_TTL_SECONDS = 300
 _MAX_TELEGRAM_ID = 2**63 - 1
+_MAX_MINIMUM_SOL = Decimal("999999999.999999999")
 _RESET_COUNT_LABELS = (
     ("bot_users", "User records"),
+    ("custom_snipe_minimums", "Custom snipe minimum rows"),
     ("bot_accounts", "Account and balance rows"),
     ("bot_transactions", "Deposit/trade ledger rows"),
     ("bot_manual_payouts", "Manual payout rows"),
@@ -66,6 +76,61 @@ def _format_counts(counts: dict[str, int]) -> str:
     return "\n".join(
         f"{label}: {counts.get(key, 0)}"
         for key, label in _RESET_COUNT_LABELS
+    )
+
+
+def _parse_minimum_sol(raw: str) -> Decimal | None:
+    try:
+        value = Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return None
+    if (
+        not value.is_finite()
+        or value <= 0
+        or value > _MAX_MINIMUM_SOL
+        or value.as_tuple().exponent < -9
+    ):
+        return None
+    return value
+
+
+async def _resolve_admin_target(
+    raw_target: str,
+    owner,
+) -> tuple[int | None, str | None, str | None]:
+    """Return a unique account, display label, or a user-facing lookup error."""
+    target_id = parse_target_telegram_id(raw_target)
+    if target_id is not None:
+        return target_id, f"ID {target_id}", None
+
+    username = normalize_target_username(raw_target)
+    if not username:
+        return None, None, "Use a username or numeric Telegram ID."
+    current_username = (getattr(owner, "username", None) or "").lower()
+    if username == current_username:
+        matches = [owner.id]
+    else:
+        matches = await find_user_ids_by_username(username)
+    if not matches:
+        return None, None, f"No saved account was found for @{username}."
+    if len(matches) > 1:
+        matched_ids = ", ".join(str(match) for match in matches)
+        return (
+            None,
+            None,
+            f"@{username} matches multiple accounts ({matched_ids}). "
+            "Use the numeric ID to choose one.",
+        )
+    return matches[0], f"@{username}", None
+
+
+def _owner_private_update(update: Update) -> bool:
+    user = update.effective_user
+    chat = update.effective_chat
+    return bool(
+        user
+        and _is_owner(user.id)
+        and (chat is None or getattr(chat, "type", "private") == "private")
     )
 
 
@@ -204,3 +269,195 @@ async def handle_admin_reset_callback(
         await query.edit_message_text(
             f"{reset['display_target']} was reset. Their next /start will show the first-time flow."
         )
+
+
+async def cmd_setmin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    if not message:
+        return
+    if len(context.args or []) != 2:
+        await message.reply_text("Usage: /setmin <username or numeric ID> <amount in SOL>")
+        return
+
+    target_id, display_target, lookup_error = await _resolve_admin_target(
+        context.args[0],
+        update.effective_user,
+    )
+    if lookup_error:
+        await message.reply_text(lookup_error)
+        return
+    minimum = _parse_minimum_sol(context.args[1])
+    if minimum is None:
+        await message.reply_text(
+            "The minimum must be a positive SOL amount with at most 9 decimal places."
+        )
+        return
+
+    balance = await get_user_balance(target_id)
+    current_minimum = await get_custom_snipe_minimum(target_id)
+    token = secrets.token_urlsafe(9)
+    pending = context.application.bot_data.setdefault("pending_snipe_minimums", {})
+    pending[token] = {
+        "owner_id": update.effective_user.id,
+        "target_id": target_id,
+        "display_target": display_target,
+        "action": "set",
+        "minimum": minimum,
+        "balance": Decimal(str(balance)),
+        "current_minimum": current_minimum,
+        "expires_at": time.monotonic() + _PENDING_MINIMUM_TTL_SECONDS,
+    }
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Confirm minimum", callback_data=f"adminmin:confirm:{token}"),
+        InlineKeyboardButton("Cancel", callback_data=f"adminmin:cancel:{token}"),
+    ]])
+    current_text = (
+        f"{current_minimum:.9f} SOL"
+        if current_minimum is not None
+        else f"Global ({MINIMUM_SNIPE_BALANCE_SOL:.4f} SOL)"
+    )
+    await message.reply_text(
+        f"Set custom snipe minimum for {display_target} (ID {target_id})?\n\n"
+        f"Current balance: {balance:.9f} SOL\n"
+        f"Current minimum: {current_text}\n"
+        f"New minimum: {minimum:.9f} SOL",
+        reply_markup=markup,
+    )
+
+
+async def cmd_clearmin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    if not message:
+        return
+    if len(context.args or []) != 1:
+        await message.reply_text("Usage: /clearmin <username or numeric ID>")
+        return
+
+    target_id, display_target, lookup_error = await _resolve_admin_target(
+        context.args[0],
+        update.effective_user,
+    )
+    if lookup_error:
+        await message.reply_text(lookup_error)
+        return
+
+    balance = await get_user_balance(target_id)
+    current_minimum = await get_custom_snipe_minimum(target_id)
+    token = secrets.token_urlsafe(9)
+    pending = context.application.bot_data.setdefault("pending_snipe_minimums", {})
+    pending[token] = {
+        "owner_id": update.effective_user.id,
+        "target_id": target_id,
+        "display_target": display_target,
+        "action": "clear",
+        "minimum": None,
+        "balance": Decimal(str(balance)),
+        "current_minimum": current_minimum,
+        "expires_at": time.monotonic() + _PENDING_MINIMUM_TTL_SECONDS,
+    }
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Confirm clear", callback_data=f"adminmin:confirm:{token}"),
+        InlineKeyboardButton("Cancel", callback_data=f"adminmin:cancel:{token}"),
+    ]])
+    current_text = (
+        f"{current_minimum:.9f} SOL"
+        if current_minimum is not None
+        else f"Global ({MINIMUM_SNIPE_BALANCE_SOL:.4f} SOL)"
+    )
+    await message.reply_text(
+        f"Remove the custom snipe minimum for {display_target} (ID {target_id})?\n\n"
+        f"Current balance: {balance:.9f} SOL\n"
+        f"Current minimum: {current_text}\n"
+        f"After clearing: global minimum {MINIMUM_SNIPE_BALANCE_SOL:.4f} SOL",
+        reply_markup=markup,
+    )
+
+
+async def cmd_listmin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    if not message:
+        return
+    rows = await list_custom_snipe_minimums()
+    if not rows:
+        await message.reply_text("No users have a custom snipe minimum.")
+        return
+
+    lines = ["Custom snipe minimums (SOL):"]
+    for row in rows:
+        username = f"@{row['username']} · " if row.get("username") else ""
+        lines.append(
+            f"{username}ID {row['telegram_user_id']} — "
+            f"{row['minimum_balance_sol']:.9f} SOL"
+        )
+    messages: list[str] = []
+    current = ""
+    for line in lines:
+        if current and len(current) + len(line) + 1 > 3500:
+            messages.append(current)
+            current = ""
+        current = f"{current}\n{line}" if current else line
+    if current:
+        messages.append(current)
+    for part in messages:
+        await message.reply_text(part)
+
+
+async def handle_admin_minimum_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    query = update.callback_query
+    user = update.effective_user
+    if not query or not user or not _is_owner(user.id):
+        return
+    parts = (query.data or "").split(":", 2)
+    if len(parts) != 3 or parts[0] != "adminmin":
+        return
+    action, token = parts[1], parts[2]
+    pending = context.application.bot_data.get("pending_snipe_minimums", {})
+    change = pending.get(token)
+    if not change or change["owner_id"] != user.id:
+        return
+    if time.monotonic() > change["expires_at"]:
+        pending.pop(token, None)
+        await query.answer("This confirmation expired. Run the command again.", show_alert=True)
+        return
+    if action == "cancel":
+        pending.pop(token, None)
+        await query.answer("No change made.")
+        if query.message:
+            await query.edit_message_text("Cancelled. No minimum was changed.")
+        return
+    if action != "confirm":
+        return
+
+    pending.pop(token, None)
+    try:
+        if change["action"] == "set":
+            await set_custom_snipe_minimum(change["target_id"], change["minimum"])
+            result = (
+                f"Custom snipe minimum set to "
+                f"{change['minimum']:.9f} SOL for ID {change['target_id']}."
+            )
+        else:
+            await clear_custom_snipe_minimum(change["target_id"])
+            result = (
+                f"Custom minimum cleared for ID {change['target_id']}. "
+                f"The global {MINIMUM_SNIPE_BALANCE_SOL:.4f} SOL minimum now applies."
+            )
+    except Exception:
+        logger.exception("Owner snipe minimum update failed")
+        await query.answer("The minimum could not be saved.", show_alert=True)
+        if query.message:
+            await query.edit_message_text("The minimum could not be saved. No change was confirmed.")
+        return
+
+    await query.answer("Minimum updated.")
+    if query.message:
+        await query.edit_message_text(result)

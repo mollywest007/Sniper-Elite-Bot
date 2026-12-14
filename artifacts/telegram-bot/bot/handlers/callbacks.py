@@ -15,6 +15,7 @@ from ..database import (
     get_successful_snipe_count,
     get_wallet, activate_wallet_account, debit_user_balance, get_wallet_valuation,
     InsufficientSnipeBalanceError, normalise_withdrawal_amount,
+    get_custom_snipe_minimum,
 )
 from ..access import (
     MINIMUM_SUCCESSFUL_SNIPES_FOR_WITHDRAWAL,
@@ -440,10 +441,16 @@ def _rand_tx() -> str:
 async def _execute_buy(query, user_id: int, contract_address: str) -> None:
     balance = await get_user_balance(user_id)
     from ..config import MINIMUM_SNIPE_BALANCE_SOL
-    if balance < MINIMUM_SNIPE_BALANCE_SOL:
+    custom_minimum = await get_custom_snipe_minimum(user_id)
+    minimum_balance = (
+        custom_minimum
+        if custom_minimum is not None
+        else Decimal(str(MINIMUM_SNIPE_BALANCE_SOL))
+    )
+    if balance < float(minimum_balance):
         return await _edit(
             query,
-            screen_snipe_minimum_balance(balance),
+            screen_snipe_minimum_balance(balance, float(minimum_balance)),
             kb(
                 [btn("Open Wallet", "wallet:panel")],
                 [btn("Deposit", "deposit:show")],
@@ -480,13 +487,14 @@ async def _execute_buy(query, user_id: int, contract_address: str) -> None:
             take_profit_percent=cfg["take_profit_pct"],
             stop_loss_percent=cfg["stop_loss_pct"],
             auto_sell=cfg["auto_sell"],
+            minimum_balance_sol=minimum_balance,
         )
     except InsufficientSnipeBalanceError:
         balance = await get_user_balance(user_id)
-        if balance < MINIMUM_SNIPE_BALANCE_SOL:
+        if balance < float(minimum_balance):
             return await _edit(
                 query,
-                screen_snipe_minimum_balance(balance),
+                screen_snipe_minimum_balance(balance, float(minimum_balance)),
                 kb(
                     [btn("Open Wallet", "wallet:panel")],
                     [btn("Deposit", "deposit:show")],

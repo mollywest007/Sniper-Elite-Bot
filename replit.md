@@ -49,6 +49,9 @@ and commands. There is no website or browser dashboard.
 - `/set` — configure buy amount, slippage, or priority fee
 - `/help` — show help and support information
 - `/resetuser <username or Telegram ID>` — owner-only reset with confirmation
+- `/setmin <username or Telegram ID> <amount>` — owner-only custom snipe minimum in SOL
+- `/clearmin <username or Telegram ID>` — owner-only custom-minimum removal
+- `/listmin` — owner-only list of custom snipe minimums
 
 ## Setup
 

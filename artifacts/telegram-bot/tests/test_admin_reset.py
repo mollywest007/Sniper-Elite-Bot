@@ -29,6 +29,7 @@ from bot.state import (
 
 RESET_COUNTS = {
     "bot_users": 1,
+    "custom_snipe_minimums": 0,
     "bot_accounts": 1,
     "bot_transactions": 2,
     "bot_manual_payouts": 0,
@@ -351,7 +352,7 @@ class UserResetTransactionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(connection.transaction_entered)
         self.assertTrue(connection.transaction_exited)
-        self.assertEqual(len(connection.executed), 10)
+        self.assertEqual(len(connection.executed), 11)
         self.assertTrue(
             all("WHERE " in statement and "$1" in statement for statement in connection.executed)
         )

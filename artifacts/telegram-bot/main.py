@@ -29,7 +29,14 @@ from bot.database import (
     save_backfilled_telegram_username,
 )
 from bot.handlers.commands import cmd_start, cmd_menu, cmd_wallet, cmd_help, cmd_set
-from bot.handlers.admin import cmd_resetuser, handle_admin_reset_callback
+from bot.handlers.admin import (
+    cmd_resetuser,
+    cmd_setmin,
+    cmd_clearmin,
+    cmd_listmin,
+    handle_admin_reset_callback,
+    handle_admin_minimum_callback,
+)
 from bot.handlers.callbacks import handle_callback
 from bot.handlers.messages import handle_message
 from bot.handlers.monitors import monitor_wallet, monitor_positions
@@ -310,6 +317,9 @@ async def _sync_bot_metadata(bot) -> None:
                     [
                         *user_commands,
                         BotCommand("resetuser", "Reset one user's account data"),
+                        BotCommand("setmin", "Set a user's snipe minimum"),
+                        BotCommand("clearmin", "Clear a user's snipe minimum"),
+                        BotCommand("listmin", "List custom snipe minimums"),
                     ],
                     scope=BotCommandScopeChat(chat_id=BOT_ADMIN_TELEGRAM_ID),
                 ),
@@ -455,11 +465,17 @@ def build_application(token: str) -> Application:
     app.add_handler(CommandHandler("help",   cmd_help))
     app.add_handler(CommandHandler("set",    cmd_set))
     app.add_handler(CommandHandler("resetuser", cmd_resetuser))
+    app.add_handler(CommandHandler("setmin", cmd_setmin))
+    app.add_handler(CommandHandler("clearmin", cmd_clearmin))
+    app.add_handler(CommandHandler("listmin", cmd_listmin))
 
     app.add_handler(TypeHandler(Update, record_telegram_identity), group=-2)
     app.add_handler(TypeHandler(Update, reject_blocked_user), group=-1)
     app.add_handler(
         CallbackQueryHandler(handle_admin_reset_callback, pattern=r"^adminreset:"),
+    )
+    app.add_handler(
+        CallbackQueryHandler(handle_admin_minimum_callback, pattern=r"^adminmin:"),
     )
     app.add_handler(CallbackQueryHandler(handle_callback))
 

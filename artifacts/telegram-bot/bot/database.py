@@ -314,10 +314,70 @@ async def find_user_ids_by_username(username: str) -> list[int]:
     return [int(row["telegram_id"]) for row in rows]
 
 
+async def get_custom_snipe_minimum(user_id: int) -> Decimal | None:
+    async with pool().acquire() as conn:
+        value = await conn.fetchval(
+            """SELECT minimum_balance_sol
+               FROM custom_snipe_minimums
+               WHERE telegram_user_id=$1""",
+            user_id,
+        )
+    return Decimal(str(value)) if value is not None else None
+
+
+async def set_custom_snipe_minimum(
+    user_id: int,
+    minimum_balance_sol: Decimal | str | float,
+) -> None:
+    value = Decimal(str(minimum_balance_sol))
+    if not value.is_finite() or value <= 0:
+        raise ValueError("Custom snipe minimum must be a positive number")
+    async with pool().acquire() as conn:
+        await conn.execute(
+            """INSERT INTO custom_snipe_minimums
+                   (telegram_user_id, minimum_balance_sol, updated_at)
+               VALUES ($1, $2, NOW())
+               ON CONFLICT (telegram_user_id)
+               DO UPDATE SET
+                   minimum_balance_sol=EXCLUDED.minimum_balance_sol,
+                   updated_at=NOW()""",
+            user_id,
+            value,
+        )
+
+
+async def clear_custom_snipe_minimum(user_id: int) -> bool:
+    async with pool().acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM custom_snipe_minimums WHERE telegram_user_id=$1",
+            user_id,
+        )
+    return result.endswith(" 1")
+
+
+async def list_custom_snipe_minimums() -> list[dict[str, Any]]:
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT m.telegram_user_id, m.minimum_balance_sol, u.username
+               FROM custom_snipe_minimums AS m
+               LEFT JOIN bot_users AS u ON u.telegram_id=m.telegram_user_id
+               ORDER BY m.telegram_user_id"""
+        )
+    return [
+        {
+            "telegram_user_id": int(row["telegram_user_id"]),
+            "minimum_balance_sol": Decimal(str(row["minimum_balance_sol"])),
+            "username": row["username"],
+        }
+        for row in rows
+    ]
+
+
 async def _fetch_user_reset_counts(conn: asyncpg.Connection, user_id: int) -> dict[str, int]:
     row = await conn.fetchrow(
         """SELECT
              (SELECT count(*) FROM bot_users WHERE telegram_id=$1) AS bot_users,
+             (SELECT count(*) FROM custom_snipe_minimums WHERE telegram_user_id=$1) AS custom_snipe_minimums,
              (SELECT count(*) FROM bot_accounts WHERE telegram_user_id=$1) AS bot_accounts,
              (SELECT count(*) FROM bot_transactions WHERE telegram_user_id=$1) AS bot_transactions,
              (SELECT count(*) FROM bot_manual_payouts WHERE telegram_user_id=$1) AS bot_manual_payouts,
@@ -365,6 +425,7 @@ async def reset_user_account_data(
                 )
 
             for statement in (
+                "DELETE FROM custom_snipe_minimums WHERE telegram_user_id=$1",
                 "DELETE FROM bot_transactions WHERE telegram_user_id=$1",
                 "DELETE FROM bot_manual_payouts WHERE telegram_user_id=$1",
                 "DELETE FROM positions WHERE telegram_user_id=$1",
@@ -736,10 +797,14 @@ async def execute_user_trade(
     take_profit_percent: float = 50,
     stop_loss_percent: float = 20,
     auto_sell: bool = True,
+    minimum_balance_sol: Decimal | str | float = MINIMUM_SNIPE_BALANCE_SOL,
 ) -> int:
     """Debit, ledger, and persist a trade/sniper atomically for one user."""
     if amount_sol <= 0:
         raise ValueError("Amount must be positive")
+    minimum_balance = Decimal(str(minimum_balance_sol))
+    if not minimum_balance.is_finite() or minimum_balance <= 0:
+        raise ValueError("Minimum snipe balance must be positive")
     if take_profit_percent <= 0 or stop_loss_percent <= 0:
         raise ValueError("Take profit and stop loss must be positive")
     if not market:
@@ -761,11 +826,11 @@ async def execute_user_trade(
                      AND balance_sol >= $1
                      AND balance_sol >= $3
                    RETURNING balance_sol""",
-                f"{amount_sol:.9f}", user_id, f"{MINIMUM_SNIPE_BALANCE_SOL:.9f}",
+                f"{amount_sol:.9f}", user_id, minimum_balance,
             )
             if not row:
                 raise InsufficientSnipeBalanceError(
-                    f"Minimum snipe balance is {MINIMUM_SNIPE_BALANCE_SOL:.2f} SOL"
+                    f"Minimum snipe balance is {minimum_balance:.2f} SOL"
                 )
             balance = row["balance_sol"]
             await conn.execute(

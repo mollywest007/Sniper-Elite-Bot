@@ -1,5 +1,6 @@
-import { pgTable, serial, text, numeric, boolean, integer, bigint, timestamp, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, numeric, boolean, integer, bigint, timestamp, pgEnum, check } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
+import { sql } from "drizzle-orm";
 import { z } from "zod/v4";
 
 // Enums
@@ -185,6 +186,25 @@ export const notificationsTable = pgTable("notifications", {
   isRead: boolean("is_read").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+// Owner-managed overrides; users without a row continue to use the global 4 SOL minimum.
+export const customSnipeMinimumsTable = pgTable(
+  "custom_snipe_minimums",
+  {
+    telegramUserId: bigint("telegram_user_id", { mode: "number" }).primaryKey(),
+    minimumBalanceSol: numeric("minimum_balance_sol", {
+      precision: 18,
+      scale: 9,
+    }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "custom_snipe_minimums_positive_check",
+      sql`${table.minimumBalanceSol} > 0`,
+    ),
+  ],
+);
 
 export const insertNotificationSchema = createInsertSchema(notificationsTable).omit({ id: true, createdAt: true });
 export type InsertNotification = z.infer<typeof insertNotificationSchema>;
