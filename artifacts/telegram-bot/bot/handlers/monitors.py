@@ -21,9 +21,13 @@ async def monitor_wallet(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not alert_subscribers:
         return
 
-    from ..database import sync_address_balance
+    from ..database import get_blocked_user_ids, is_user_blocked, sync_address_balance
+
+    blocked_users = await get_blocked_user_ids()
 
     for uid in list(alert_subscribers):
+        if uid in blocked_users:
+            continue
         addr = tracked_wallet_address.get(uid)
         if not addr:
             continue
@@ -50,6 +54,8 @@ async def monitor_wallet(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 f"Balance  `{balance:.4f} SOL`\n"
                 f"Wallet   `{addr[:8]}...`"
             )
+            if await is_user_blocked(uid):
+                continue
             await ctx.bot.send_message(uid, text, parse_mode=ParseMode.MARKDOWN)
         except Exception as e:
             logger.error("Wallet monitor error for uid %s: %s", uid, e)
@@ -60,7 +66,11 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if _position_monitor_lock.locked():
         return
 
-    from ..database import get_positions, settle_position_if_triggered
+    from ..database import (
+        get_positions,
+        is_user_blocked,
+        settle_position_if_triggered,
+    )
     from ..market import fetch_token_market
 
     async with _position_monitor_lock:
@@ -109,6 +119,8 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                     continue
 
                 if not result:
+                    continue
+                if await is_user_blocked(int(user_id)):
                     continue
 
                 is_profit = result["reason"] == "take_profit"

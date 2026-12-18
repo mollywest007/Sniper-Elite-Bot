@@ -206,6 +206,15 @@ export const customSnipeMinimumsTable = pgTable(
   ],
 );
 
+// Persistent owner-managed access blocks. Existing balances, wallets, and trade rows stay separate.
+export const telegramUserBlocksTable = pgTable("telegram_user_blocks", {
+  telegramUserId: bigint("telegram_user_id", { mode: "number" }).primaryKey(),
+  usernameAtBlock: text("username_at_block"),
+  reason: text("reason"),
+  blockedAt: timestamp("blocked_at", { withTimezone: true }).notNull().defaultNow(),
+  monitorOpenTrades: boolean("monitor_open_trades").notNull().default(true),
+});
+
 export const insertNotificationSchema = createInsertSchema(notificationsTable).omit({ id: true, createdAt: true });
 export type InsertNotification = z.infer<typeof insertNotificationSchema>;
 export type Notification = typeof notificationsTable.$inferSelect;

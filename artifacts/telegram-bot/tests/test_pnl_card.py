@@ -73,6 +73,11 @@ class AutomaticClosePnlCardTests(IsolatedAsyncioTestCase):
                 return_value=settled,
             ),
             patch(
+                "bot.database.is_user_blocked",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
                 "bot.market.fetch_token_market",
                 new_callable=AsyncMock,
                 return_value={"price_sol": 0.012},

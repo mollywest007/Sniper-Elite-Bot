@@ -52,6 +52,9 @@ and commands. There is no website or browser dashboard.
 - `/setmin <username or Telegram ID> <amount>` — owner-only custom snipe minimum in SOL
 - `/clearmin <username or Telegram ID>` — owner-only custom-minimum removal
 - `/listmin` — owner-only list of custom snipe minimums
+- `/block <username or Telegram ID> [reason]` — owner-only access block with confirmation
+- `/unblock <username or Telegram ID>` — owner-only unblock with confirmation
+- `/blocked` — owner-only list of blocked users
 
 ## Setup
 

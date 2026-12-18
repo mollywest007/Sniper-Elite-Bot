@@ -11,23 +11,32 @@ from ..config import BOT_ADMIN_TELEGRAM_ID
 from ..database import (
     UserResetConflictError,
     clear_custom_snipe_minimum,
+    create_user_block,
     find_user_ids_by_username,
     get_custom_snipe_minimum,
+    get_user_block,
+    get_user_block_preview,
     get_user_reset_counts,
     get_user_balance,
+    is_user_blocked,
+    list_user_blocks,
     list_custom_snipe_minimums,
+    remove_user_block,
     reset_user_account_data,
     set_custom_snipe_minimum,
 )
 from ..config import MINIMUM_SNIPE_BALANCE_SOL
 from ..logger import logger
 from ..state import clear_user_state
+from ..state import alert_subscribers
 
 _USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 _PENDING_RESET_TTL_SECONDS = 300
 _PENDING_MINIMUM_TTL_SECONDS = 300
+_PENDING_BLOCK_TTL_SECONDS = 300
 _MAX_TELEGRAM_ID = 2**63 - 1
 _MAX_MINIMUM_SOL = Decimal("999999999.999999999")
+_MAX_BLOCK_REASON_LENGTH = 300
 _RESET_COUNT_LABELS = (
     ("bot_users", "User records"),
     ("custom_snipe_minimums", "Custom snipe minimum rows"),
@@ -459,5 +468,261 @@ async def handle_admin_minimum_callback(
         return
 
     await query.answer("Minimum updated.")
+    if query.message:
+        await query.edit_message_text(result)
+
+
+async def cmd_block(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    owner = update.effective_user
+    if not message or not owner:
+        return
+    args = context.args or []
+    if not args:
+        await message.reply_text("Usage: /block <username or numeric ID> [reason]")
+        return
+
+    target_id, display_target, lookup_error = await _resolve_admin_target(
+        args[0], owner
+    )
+    if lookup_error:
+        await message.reply_text(lookup_error)
+        return
+    if target_id == owner.id:
+        await message.reply_text("You cannot block your own account.")
+        return
+
+    reason = " ".join(args[1:]).strip() or None
+    if reason and len(reason) > _MAX_BLOCK_REASON_LENGTH:
+        await message.reply_text(
+            f"The reason must be {_MAX_BLOCK_REASON_LENGTH} characters or fewer."
+        )
+        return
+    if await is_user_blocked(target_id):
+        await message.reply_text(f"{display_target} is already blocked.")
+        return
+
+    preview = await get_user_block_preview(target_id)
+    username = preview.get("username")
+    username_text = f"@{username}" if username else "not saved"
+    shown_name = f"@{username}" if username else display_target
+    token = secrets.token_urlsafe(9)
+    pending = context.application.bot_data.setdefault("pending_user_blocks", {})
+    pending[token] = {
+        "owner_id": owner.id,
+        "target_id": target_id,
+        "username_at_block": username,
+        "display_target": shown_name,
+        "reason": reason,
+        "expires_at": time.monotonic() + _PENDING_BLOCK_TTL_SECONDS,
+    }
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "Confirm · monitor trades (default)",
+                callback_data=f"adminblock:monitor:{token}",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                "Confirm · leave trades alone",
+                callback_data=f"adminblock:alone:{token}",
+            ),
+        ],
+        [
+            InlineKeyboardButton("Cancel", callback_data=f"adminblock:cancel:{token}"),
+        ],
+    ])
+    balance = Decimal(str(preview["balance_sol"]))
+    open_positions = int(preview["open_positions"])
+    open_positions_text = (
+        f"{open_positions} open position(s)" if open_positions else "no open positions"
+    )
+    reason_text = reason or "none"
+    await message.reply_text(
+        f"Block {shown_name}?\n"
+        f"Telegram ID: {target_id}\n"
+        f"Username: {username_text}\n"
+        f"Current balance: {balance:.9f} SOL\n"
+        f"Open trades: {open_positions_text}\n"
+        f"Reason: {reason_text}\n\n"
+        "Choose whether open trades keep being monitored and closed normally, "
+        "or are left alone. No account data will be deleted.",
+        reply_markup=markup,
+    )
+
+
+async def cmd_unblock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    owner = update.effective_user
+    if not message or not owner:
+        return
+    if len(context.args or []) != 1:
+        await message.reply_text("Usage: /unblock <username or numeric ID>")
+        return
+
+    target_id, display_target, lookup_error = await _resolve_admin_target(
+        context.args[0], owner
+    )
+    if lookup_error:
+        await message.reply_text(lookup_error)
+        return
+    block = await get_user_block(target_id)
+    if not block:
+        await message.reply_text(f"{display_target} is not blocked.")
+        return
+
+    username = block.get("username_at_block")
+    shown_name = f"@{username}" if username else display_target
+    token = secrets.token_urlsafe(9)
+    pending = context.application.bot_data.setdefault("pending_user_blocks", {})
+    pending[token] = {
+        "owner_id": owner.id,
+        "target_id": target_id,
+        "display_target": shown_name,
+        "action": "unblock",
+        "expires_at": time.monotonic() + _PENDING_BLOCK_TTL_SECONDS,
+    }
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton(
+            "Confirm unblock",
+            callback_data=f"adminblock:unblock:{token}",
+        ),
+        InlineKeyboardButton(
+            "Cancel",
+            callback_data=f"adminblock:cancel:{token}",
+        ),
+    ]])
+    reason_text = block.get("reason") or "none"
+    await message.reply_text(
+        f"Remove the block for {shown_name} (ID {target_id})?\n"
+        f"Reason on record: {reason_text}",
+        reply_markup=markup,
+    )
+
+
+async def cmd_blocked(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    if not message:
+        return
+    rows = await list_user_blocks()
+    if not rows:
+        await message.reply_text("No users are blocked.")
+        return
+
+    lines = ["Blocked users:"]
+    for row in rows:
+        username = row.get("username_at_block")
+        label = f"@{username}" if username else "username not saved"
+        blocked_at = row.get("blocked_at")
+        date_text = (
+            blocked_at.isoformat(timespec="minutes")
+            if hasattr(blocked_at, "isoformat")
+            else str(blocked_at or "unknown date")
+        )
+        reason = row.get("reason") or "no reason"
+        trade_mode = (
+            "open trades monitored"
+            if row.get("monitor_open_trades")
+            else "open trades left alone"
+        )
+        lines.append(
+            f"{label} · ID {row['telegram_user_id']}\n"
+            f"Blocked: {date_text}\nReason: {reason}\nTrades: {trade_mode}"
+        )
+
+    chunks: list[str] = []
+    current = ""
+    for line in lines:
+        if current and len(current) + len(line) + 1 > 3500:
+            chunks.append(current)
+            current = ""
+        current = f"{current}\n{line}" if current else line
+    if current:
+        chunks.append(current)
+    for chunk in chunks:
+        await message.reply_text(chunk)
+
+
+async def handle_admin_block_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    query = update.callback_query
+    user = update.effective_user
+    if not query or not user or not _owner_private_update(update):
+        return
+    parts = (query.data or "").split(":", 2)
+    if len(parts) != 3 or parts[0] != "adminblock":
+        return
+    action, token = parts[1], parts[2]
+    pending = context.application.bot_data.get("pending_user_blocks", {})
+    change = pending.get(token)
+    if not change or change["owner_id"] != user.id:
+        return
+    if time.monotonic() > change["expires_at"]:
+        pending.pop(token, None)
+        await query.answer("This confirmation expired. Run the command again.", show_alert=True)
+        return
+    if action == "cancel":
+        pending.pop(token, None)
+        await query.answer("No change made.")
+        if query.message:
+            await query.edit_message_text("Cancelled. No block data was changed.")
+        return
+    if action not in {"monitor", "alone", "unblock"}:
+        return
+
+    pending.pop(token, None)
+    target_id = change["target_id"]
+    try:
+        if action == "unblock":
+            removed = await remove_user_block(target_id)
+            result = (
+                f"{change['display_target']} (ID {target_id}) is unblocked."
+                if removed
+                else f"{change['display_target']} is no longer blocked."
+            )
+        else:
+            monitor_open_trades = action == "monitor"
+            inserted = await create_user_block(
+                target_id,
+                change.get("username_at_block"),
+                change.get("reason"),
+                monitor_open_trades,
+            )
+            if inserted:
+                # Prevent delivery of personal wallet alerts while access is blocked.
+                alert_subscribers.discard(target_id)
+                trade_text = (
+                    "Open trades will keep being monitored and closed normally."
+                    if monitor_open_trades
+                    else "Open trades will be left alone while the block remains."
+                )
+                result = (
+                    f"{change['display_target']} (ID {target_id}) is blocked. "
+                    f"{trade_text}"
+                )
+            else:
+                result = (
+                    f"ID {target_id} was already blocked. "
+                    "The existing block was not changed."
+                )
+    except Exception:
+        logger.exception("Owner block-list update failed")
+        await query.answer("The block change could not be saved.", show_alert=True)
+        if query.message:
+            await query.edit_message_text(
+                "The block change could not be saved. No account data was changed."
+            )
+        return
+
+    await query.answer("Block list updated.")
     if query.message:
         await query.edit_message_text(result)

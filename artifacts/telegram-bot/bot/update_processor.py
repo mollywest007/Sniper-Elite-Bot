@@ -7,12 +7,14 @@ from telegram.error import TelegramError
 from telegram.ext import BaseUpdateProcessor
 
 from .config import BLOCKED_TELEGRAM_USERNAMES
+from .database import is_user_blocked
 from .logger import logger
 from .state import invalidate_token_lookup
 
 
 _ACKNOWLEDGED_CALLBACK_IDS: set[str] = set()
 _MAX_ACKNOWLEDGED_CALLBACK_IDS = 4096
+_BLOCKED_USER_MESSAGE = "You can't use this bot."
 
 
 def consume_callback_ack(callback_id: str) -> bool:
@@ -56,6 +58,38 @@ async def _answer_callback(query, callback_id: str) -> None:
         )
 
 
+async def _reject_blocked_update(update: object) -> bool:
+    """Refuse blocked users before cache, callback, identity, or handler logic."""
+    user = getattr(update, "effective_user", None)
+    user_id = getattr(user, "id", None)
+    if not isinstance(user_id, int):
+        return False
+
+    username = (getattr(user, "username", None) or "").lstrip("@").casefold()
+    try:
+        blocked = username in BLOCKED_TELEGRAM_USERNAMES or await is_user_blocked(user_id)
+    except Exception:
+        # Fail closed: a missing/unavailable block table must not let a blocked
+        # account reach any command or callback while still surfacing the fault.
+        logger.exception("Could not verify Telegram access block; update was denied")
+        return True
+    if not blocked:
+        return False
+
+    query = getattr(update, "callback_query", None)
+    try:
+        if query:
+            await query.answer(_BLOCKED_USER_MESSAGE, show_alert=True)
+        else:
+            message = getattr(update, "effective_message", None)
+            if message:
+                await message.reply_text(_BLOCKED_USER_MESSAGE)
+    except TelegramError:
+        # A Telegram delivery failure still must not let the handler run.
+        pass
+    return True
+
+
 @dataclass
 class _UserLock:
     lock: asyncio.Lock
@@ -85,6 +119,8 @@ class PerUserUpdateProcessor(BaseUpdateProcessor):
         user_id = getattr(user, "id", None)
         query = getattr(update, "callback_query", None)
         username = (getattr(user, "username", None) or "").lstrip("@").casefold()
+        if await _reject_blocked_update(update):
+            return
         if isinstance(user_id, int):
             # A newer message/button tap means any older token lookup should
             # not be allowed to overwrite the screen the user is navigating to.

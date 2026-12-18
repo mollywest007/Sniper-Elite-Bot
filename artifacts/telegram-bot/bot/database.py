@@ -373,6 +373,118 @@ async def list_custom_snipe_minimums() -> list[dict[str, Any]]:
     ]
 
 
+async def is_user_blocked(user_id: int) -> bool:
+    """Check the persistent access list without changing any user data."""
+    async with pool().acquire() as conn:
+        return bool(
+            await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM telegram_user_blocks WHERE telegram_user_id=$1)",
+                user_id,
+            )
+        )
+
+
+async def get_blocked_user_ids() -> set[int]:
+    async with pool().acquire() as conn:
+        rows = await conn.fetch("SELECT telegram_user_id FROM telegram_user_blocks")
+    return {int(row["telegram_user_id"]) for row in rows}
+
+
+async def get_user_block(user_id: int) -> dict[str, Any] | None:
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT telegram_user_id, username_at_block, reason, blocked_at,
+                      monitor_open_trades
+               FROM telegram_user_blocks
+               WHERE telegram_user_id=$1""",
+            user_id,
+        )
+    if not row:
+        return None
+    return {
+        "telegram_user_id": int(row["telegram_user_id"]),
+        "username_at_block": row["username_at_block"],
+        "reason": row["reason"],
+        "blocked_at": row["blocked_at"],
+        "monitor_open_trades": bool(row["monitor_open_trades"]),
+    }
+
+
+async def get_user_block_preview(user_id: int) -> dict[str, Any]:
+    """Read a target's public username, ledger balance, and open positions."""
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT u.username,
+                      COALESCE(a.balance_sol, 0) AS balance_sol,
+                      (SELECT count(*) FROM positions p
+                       WHERE p.telegram_user_id=$1) AS open_positions
+               FROM (SELECT $1::BIGINT AS telegram_id) target
+               LEFT JOIN bot_users u ON u.telegram_id=target.telegram_id
+               LEFT JOIN bot_accounts a ON a.telegram_user_id=target.telegram_id""",
+            user_id,
+        )
+    return {
+        "username": row["username"] if row else None,
+        "balance_sol": Decimal(str(row["balance_sol"])) if row else Decimal("0"),
+        "open_positions": int(row["open_positions"]) if row else 0,
+    }
+
+
+async def create_user_block(
+    user_id: int,
+    username_at_block: str | None,
+    reason: str | None,
+    monitor_open_trades: bool,
+) -> bool:
+    """Add one persistent block without updating user, account, or trade rows."""
+    async with pool().acquire() as conn:
+        inserted_id = await conn.fetchval(
+            """INSERT INTO telegram_user_blocks
+                   (telegram_user_id, username_at_block, reason, blocked_at,
+                    monitor_open_trades)
+               VALUES ($1, $2, $3, NOW(), $4)
+               ON CONFLICT (telegram_user_id) DO NOTHING
+               RETURNING telegram_user_id""",
+            user_id,
+            username_at_block,
+            reason,
+            monitor_open_trades,
+        )
+    return inserted_id is not None
+
+
+async def remove_user_block(user_id: int) -> bool:
+    """Remove only the selected user's access block."""
+    async with pool().acquire() as conn:
+        removed_id = await conn.fetchval(
+            """DELETE FROM telegram_user_blocks
+               WHERE telegram_user_id=$1
+               RETURNING telegram_user_id""",
+            user_id,
+        )
+    return removed_id is not None
+
+
+async def list_user_blocks() -> list[dict[str, Any]]:
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT telegram_user_id, username_at_block, reason, blocked_at,
+                      monitor_open_trades
+               FROM telegram_user_blocks
+               ORDER BY blocked_at DESC, telegram_user_id"""
+        )
+    return [
+        {
+            "telegram_user_id": int(row["telegram_user_id"]),
+            "username_at_block": row["username_at_block"],
+            "reason": row["reason"],
+            "blocked_at": row["blocked_at"],
+            "monitor_open_trades": bool(row["monitor_open_trades"]),
+        }
+        for row in rows
+    ]
+
+
 async def _fetch_user_reset_counts(conn: asyncpg.Connection, user_id: int) -> dict[str, int]:
     row = await conn.fetchrow(
         """SELECT
@@ -1226,7 +1338,14 @@ async def get_positions(
         await ensure_bot_user(user_id)
     async with pool().acquire() as conn:
         if user_id is None:
-            rows = await conn.fetch("SELECT * FROM positions")
+            rows = await conn.fetch(
+                """SELECT p.* FROM positions p
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM telegram_user_blocks b
+                       WHERE b.telegram_user_id=p.telegram_user_id
+                         AND b.monitor_open_trades=FALSE
+                   )"""
+            )
         else:
             rows = await conn.fetch(
                 "SELECT * FROM positions WHERE telegram_user_id=$1", user_id

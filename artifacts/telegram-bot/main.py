@@ -5,7 +5,6 @@ import time
 from telegram import BotCommand, BotCommandScopeChat, Update
 from telegram.error import Conflict, NetworkError, TelegramError
 from telegram.ext import (
-    ApplicationHandlerStop,
     Application,
     CommandHandler,
     CallbackQueryHandler,
@@ -34,8 +33,12 @@ from bot.handlers.admin import (
     cmd_setmin,
     cmd_clearmin,
     cmd_listmin,
+    cmd_block,
+    cmd_unblock,
+    cmd_blocked,
     handle_admin_reset_callback,
     handle_admin_minimum_callback,
+    handle_admin_block_callback,
 )
 from bot.handlers.callbacks import handle_callback
 from bot.handlers.messages import handle_message
@@ -266,33 +269,6 @@ async def on_error(update: object, context) -> None:
     )
 
 
-async def reject_blocked_user(update: Update, context) -> None:
-    """Reject blocked usernames before any bot command or callback can run."""
-    user = update.effective_user
-    username = (getattr(user, "username", None) or "").lstrip("@").casefold()
-    if username not in BLOCKED_TELEGRAM_USERNAMES:
-        return
-
-    logger.warning(
-        "Rejected blocked Telegram user: username=@%s user_id=%s",
-        username,
-        getattr(user, "id", "unknown"),
-    )
-    try:
-        if update.callback_query:
-            await update.callback_query.answer(
-                "You don't have access to this bot.",
-                show_alert=True,
-            )
-        elif update.effective_message:
-            await update.effective_message.reply_text(
-                "You don't have access to this bot."
-            )
-    except TelegramError as exc:
-        logger.info("Could not send blocked-user notice: %s", exc)
-    raise ApplicationHandlerStop
-
-
 async def _sync_bot_metadata(bot) -> None:
     user_commands = [
         BotCommand("start", "Open the sniper menu"),
@@ -320,6 +296,9 @@ async def _sync_bot_metadata(bot) -> None:
                         BotCommand("setmin", "Set a user's snipe minimum"),
                         BotCommand("clearmin", "Clear a user's snipe minimum"),
                         BotCommand("listmin", "List custom snipe minimums"),
+                        BotCommand("block", "Block a user from the bot"),
+                        BotCommand("unblock", "Restore a user's bot access"),
+                        BotCommand("blocked", "List blocked users"),
                     ],
                     scope=BotCommandScopeChat(chat_id=BOT_ADMIN_TELEGRAM_ID),
                 ),
@@ -468,14 +447,19 @@ def build_application(token: str) -> Application:
     app.add_handler(CommandHandler("setmin", cmd_setmin))
     app.add_handler(CommandHandler("clearmin", cmd_clearmin))
     app.add_handler(CommandHandler("listmin", cmd_listmin))
+    app.add_handler(CommandHandler("block", cmd_block))
+    app.add_handler(CommandHandler("unblock", cmd_unblock))
+    app.add_handler(CommandHandler("blocked", cmd_blocked))
 
     app.add_handler(TypeHandler(Update, record_telegram_identity), group=-2)
-    app.add_handler(TypeHandler(Update, reject_blocked_user), group=-1)
     app.add_handler(
         CallbackQueryHandler(handle_admin_reset_callback, pattern=r"^adminreset:"),
     )
     app.add_handler(
         CallbackQueryHandler(handle_admin_minimum_callback, pattern=r"^adminmin:"),
+    )
+    app.add_handler(
+        CallbackQueryHandler(handle_admin_block_callback, pattern=r"^adminblock:"),
     )
     app.add_handler(CallbackQueryHandler(handle_callback))
 

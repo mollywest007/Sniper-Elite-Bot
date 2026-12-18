@@ -1,11 +1,21 @@
 import asyncio
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, patch
 
 from bot.update_processor import PerUserUpdateProcessor
 
 
 class PerUserUpdateProcessorTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        block_check = patch(
+            "bot.update_processor.is_user_blocked",
+            new_callable=AsyncMock,
+            return_value=False,
+        )
+        self.block_check = block_check.start()
+        self.addCleanup(block_check.stop)
+
     async def test_users_run_concurrently_but_each_users_updates_stay_ordered(self):
         processor = PerUserUpdateProcessor(max_concurrent_updates=4)
         first_user_started = asyncio.Event()
