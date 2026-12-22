@@ -216,8 +216,7 @@ def screen_smart_sl(settings: dict | None) -> str:
         f"{reentry_help}\n\n"
         "Recovery needs a 10% rise held for 5 minutes. "
         "A 50% liquidity drop cancels re-entry.\n"
-        "Safety uses quote and liquidity only; no rug checker is available.\n"
-        "_Internal ledger only; this does not swap tokens or model fees/slippage._"
+        "Safety uses quote and liquidity only; no rug checker is available."
     )
 
 

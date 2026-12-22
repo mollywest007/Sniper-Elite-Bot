@@ -7,4 +7,4 @@ Use internal-ledger accounting only for Smart Stop-Loss and re-entry. Do not imp
 
 **Why:** the user selected internal-ledger-only sell behavior and quote/liquidity-only re-entry safety after being told the bot lacks an on-chain swap path and rug checks.
 
-**How to apply:** keep user-facing copy explicit about internal-ledger settlement. Do not add on-chain selling or claim rug protection without a separate request and new safety review.
+**How to apply:** disclose internal-ledger settlement in stop-out/re-entry execution notices, not in the Smart SL settings screen. The settings screen should end with the quote/liquidity safety sentence. Do not add on-chain selling or claim rug protection without a separate request and new safety review.
