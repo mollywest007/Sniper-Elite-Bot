@@ -36,6 +36,7 @@ from bot.handlers.admin import (
     cmd_block,
     cmd_unblock,
     cmd_blocked,
+    cmd_smartsl_stats,
     handle_admin_reset_callback,
     handle_admin_minimum_callback,
     handle_admin_block_callback,
@@ -299,6 +300,7 @@ async def _sync_bot_metadata(bot) -> None:
                         BotCommand("block", "Block a user from the bot"),
                         BotCommand("unblock", "Restore a user's bot access"),
                         BotCommand("blocked", "List blocked users"),
+                        BotCommand("smartsl_stats", "Show smart SL outcomes"),
                     ],
                     scope=BotCommandScopeChat(chat_id=BOT_ADMIN_TELEGRAM_ID),
                 ),
@@ -450,6 +452,7 @@ def build_application(token: str) -> Application:
     app.add_handler(CommandHandler("block", cmd_block))
     app.add_handler(CommandHandler("unblock", cmd_unblock))
     app.add_handler(CommandHandler("blocked", cmd_blocked))
+    app.add_handler(CommandHandler("smartsl_stats", cmd_smartsl_stats))
 
     app.add_handler(TypeHandler(Update, record_telegram_identity), group=-2)
     app.add_handler(

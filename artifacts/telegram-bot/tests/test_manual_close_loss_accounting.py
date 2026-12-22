@@ -21,6 +21,83 @@ class AsyncContext:
 
 
 class ManualCloseLossAccountingTests(IsolatedAsyncioTestCase):
+    async def test_opted_in_smart_stop_loss_runs_when_legacy_auto_sell_is_off(self):
+        position = {
+            "id": POSITION_ID,
+            "telegram_user_id": USER_ID,
+            "wallet_id": 7,
+            "token_symbol": "TEST",
+            "token_name": "Test Token",
+            "contract_address": "11111111111111111111111111111111",
+            "amount_tokens": 100,
+            "invested_sol": Decimal("1"),
+            "entry_price_sol": 0.01,
+            "take_profit_percent": 50,
+            "stop_loss_percent": 20,
+            "auto_sell": False,
+        }
+        connection = Mock()
+        connection.transaction = Mock(return_value=AsyncContext(None))
+        connection.fetchrow = AsyncMock(
+            side_effect=[
+                position,
+                None,
+                {"balance_sol": Decimal("4.8")},
+            ]
+        )
+        connection.execute = AsyncMock()
+        fake_pool = Mock()
+        fake_pool.acquire = Mock(return_value=AsyncContext(connection))
+
+        with patch("bot.database.pool", return_value=fake_pool):
+            result = await settle_position_if_triggered(
+                POSITION_ID,
+                0.008,
+                {"market_cap": 10_000, "liquidity": 5_000},
+                user_id=USER_ID,
+                smart_sl_settings={
+                    "stop_loss_percent": 20,
+                    "reentry_enabled": False,
+                    "max_reentries": 1,
+                },
+            )
+
+        self.assertEqual(result["reason"], "stop_loss")
+        self.assertAlmostEqual(result["pnl_percent"], -20)
+
+    async def test_users_without_smart_settings_keep_legacy_auto_sell_off(self):
+        position = {
+            "id": POSITION_ID,
+            "telegram_user_id": USER_ID,
+            "wallet_id": 7,
+            "token_symbol": "TEST",
+            "token_name": "Test Token",
+            "contract_address": "11111111111111111111111111111111",
+            "amount_tokens": 100,
+            "invested_sol": Decimal("1"),
+            "entry_price_sol": 0.01,
+            "take_profit_percent": 50,
+            "stop_loss_percent": 20,
+            "auto_sell": False,
+        }
+        connection = Mock()
+        connection.transaction = Mock(return_value=AsyncContext(None))
+        connection.fetchrow = AsyncMock(return_value=position)
+        connection.execute = AsyncMock()
+        fake_pool = Mock()
+        fake_pool.acquire = Mock(return_value=AsyncContext(connection))
+
+        with patch("bot.database.pool", return_value=fake_pool):
+            result = await settle_position_if_triggered(
+                POSITION_ID,
+                0.008,
+                {"market_cap": 10_000, "liquidity": 5_000},
+                user_id=USER_ID,
+            )
+
+        self.assertIsNone(result)
+        self.assertEqual(connection.fetchrow.await_count, 1)
+
     async def settle_at_price(self, current_price_sol, balance_after):
         position = {
             "id": POSITION_ID,

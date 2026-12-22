@@ -1,4 +1,5 @@
 import asyncio
+import math
 import re
 from urllib.parse import urlparse
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
@@ -10,17 +11,21 @@ from ..database import (
     credit_user_deposit, get_display_balance,
     DepositAlreadyCreditedError,
     normalise_withdrawal_amount, get_successful_snipe_count,
+    save_smart_sl_setting,
 )
 from ..access import (
     MINIMUM_SUCCESSFUL_SNIPES_FOR_WITHDRAWAL,
     MINIMUM_WITHDRAWAL_USD,
     check_withdrawal_access,
 )
-from ..keyboards import kb_back, kb_sniper, kb_sniper_edit, kb, btn
+from ..keyboards import (
+    kb_back, kb_sniper, kb_sniper_edit, kb_smart_sl, kb, btn,
+)
 from ..dashboard import send_dashboard
 from ..screens import (
     screen_withdraw_confirm, screen_token_search, screen_sniper_panel,
     screen_sniper_edit, screen_minimum_balance,
+    screen_smart_sl,
     screen_withdrawal_snipe_requirement,
     trunc, f_sol
 )
@@ -490,6 +495,50 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
                 screen_sniper_edit(cfg),
                 parse_mode=ParseMode.MARKDOWN,
                 reply_markup=kb_sniper_edit(cfg),
+            )
+        return
+
+    if flow and flow["type"] == "smart_sl_custom":
+        try:
+            value = float(raw)
+            if not math.isfinite(value) or value <= 0 or value > 100:
+                raise ValueError
+            settings = await save_smart_sl_setting(
+                user_id,
+                "stop_loss_percent",
+                value,
+            )
+        except (ValueError, TypeError):
+            await _delete_user_input(message)
+            prompt = (
+                "Invalid stop-loss. Enter a number from 0.1 to 100. "
+                "Use 100 for no stop-loss."
+            )
+            if not await _edit_setting_prompt(
+                ctx,
+                flow,
+                prompt,
+                kb_back("smart_sl:menu", "Cancel"),
+            ):
+                await message.reply_text(
+                    prompt,
+                    reply_markup=kb_back("smart_sl:menu", "Cancel"),
+                )
+            return
+
+        pending_flows.pop(user_id, None)
+        await _delete_user_input(message)
+        text = screen_smart_sl(settings)
+        if not await _edit_setting_prompt(
+            ctx,
+            flow,
+            text,
+            kb_smart_sl(settings),
+        ):
+            await message.reply_text(
+                text,
+                parse_mode=ParseMode.MARKDOWN,
+                reply_markup=kb_smart_sl(settings),
             )
         return
 

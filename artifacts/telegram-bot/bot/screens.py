@@ -193,6 +193,29 @@ def screen_sniper_edit(cfg: dict) -> str:
     )
 
 
+def screen_smart_sl(settings: dict | None) -> str:
+    stop_loss = (
+        f"`{float(settings['stop_loss_percent']):g}%`"
+        if settings
+        else "_Not customized — existing position rules remain_"
+    )
+    reentry = "ON" if settings and settings["reentry_enabled"] else "OFF"
+    max_reentries = int(settings["max_reentries"]) if settings else 1
+    return (
+        "🛡 *Smart Stop-Loss & Re-entry*\n\n"
+        f"Stop-loss  {stop_loss}\n"
+        f"Re-entry   `{reentry}`\n"
+        f"Max re-entries per coin  `{max_reentries}`\n\n"
+        "Choose a stop-loss preset or custom percent. "
+        "`100%` means no stop-loss.\n"
+        "Re-entry is OFF until you turn it on.\n\n"
+        "Recovery needs a 10% rise held for 5 minutes. "
+        "A 50% liquidity drop cancels re-entry.\n"
+        "Safety uses quote and liquidity only; no rug checker is available.\n"
+        "_Internal ledger only; this does not swap tokens or model fees/slippage._"
+    )
+
+
 def screen_trade_history(trades: list[dict], page_number: int = 1) -> str:
     if not trades:
         empty_message = (

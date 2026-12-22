@@ -18,6 +18,7 @@ from ..database import (
     get_user_block_preview,
     get_user_reset_counts,
     get_user_balance,
+    get_smart_sl_stats,
     is_user_blocked,
     list_user_blocks,
     list_custom_snipe_minimums,
@@ -726,3 +727,22 @@ async def handle_admin_block_callback(
     await query.answer("Block list updated.")
     if query.message:
         await query.edit_message_text(result)
+
+
+async def cmd_smartsl_stats(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    if not _owner_private_update(update):
+        return
+    message = update.effective_message
+    if not message:
+        return
+    stats = await get_smart_sl_stats()
+    await message.reply_text(
+        "Smart stop-loss outcomes\n\n"
+        f"Re-entry-armed stop-outs: {stats['stopouts']}\n"
+        f"Confirmed recoveries: {stats['recoveries']}\n"
+        f"Further drops (10% below stop-out): {stats['further_drops']}\n"
+        f"Currently waiting for recovery: {stats['waiting']}"
+    )

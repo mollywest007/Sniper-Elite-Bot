@@ -11,3 +11,4 @@
 - [Telegram polling ownership](telegram-polling-ownership.md) — only one bot runtime may use the token; stale legacy deployments cause polling conflicts and inconsistent state.
 - [Telegram update filters](telegram-update-filters.md) — explicitly request callback updates when polling; Telegram can retain the prior webhook's allowed-update filter.
 - [Telegram startup lifecycle](telegram-startup-lifecycle.md) — this bot should restart on workspace boot, not run 24/7; preserve the workspace-scoped startup hook.
+- [Smart stop-loss scope](smart-sl-scope.md) — Smart SL uses internal-ledger accounting and quote/liquidity checks only; don't imply real swaps or rug detection.

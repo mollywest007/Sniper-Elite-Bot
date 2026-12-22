@@ -77,8 +77,37 @@ def kb_sniper_edit(cfg: dict) -> InlineKeyboardMarkup:
         [btn("⚖️ Medium", "sniper:fee:medium"), btn("⚡ High", "sniper:fee:high")],
         [btn(f"🎯 TP: +{f['take_profit_pct']}%", "sniper:set:tp"),
          btn(f"🛡 SL: -{f['stop_loss_pct']}%", "sniper:set:sl")],
+        [btn("🧠 Smart SL & Re-entry", "smart_sl:menu")],
         [btn(f"💸 Auto Sell: {'✅ ON' if f['auto_sell'] else 'OFF'}", "sniper:toggle:autoSell")],
         [btn("◀️ Sniper Panel", "sniper:panel")],
+    )
+
+
+def kb_smart_sl(settings: dict | None) -> InlineKeyboardMarkup:
+    stop_loss = (
+        f"{settings['stop_loss_percent']:g}%"
+        if settings
+        else "Existing rule"
+    )
+    reentry = bool(settings and settings["reentry_enabled"])
+    maximum = int(settings["max_reentries"]) if settings else 1
+    return kb(
+        [btn(f"Stop-loss: {stop_loss}", "smart_sl:noop")],
+        [
+            btn("10%", "smart_sl:set:10"),
+            btn("20%", "smart_sl:set:20"),
+            btn("30%", "smart_sl:set:30"),
+            btn("50%", "smart_sl:set:50"),
+        ],
+        [btn("Custom %", "smart_sl:custom"), btn("100% — none", "smart_sl:set:100")],
+        [btn(f"Re-entry: {'ON' if reentry else 'OFF'}", "smart_sl:toggle_reentry")],
+        [
+            btn(f"Max re-entries: {maximum}", "smart_sl:noop"),
+            btn("1", "smart_sl:max:1"),
+            btn("2", "smart_sl:max:2"),
+            btn("3", "smart_sl:max:3"),
+        ],
+        [btn("◀️ Sniper Config", "sniper:edit")],
     )
 
 

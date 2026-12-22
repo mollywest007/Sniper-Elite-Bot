@@ -16,6 +16,7 @@ from ..database import (
     get_wallet, activate_wallet_account, debit_user_balance, get_wallet_valuation,
     InsufficientSnipeBalanceError, normalise_withdrawal_amount,
     get_custom_snipe_minimum,
+    get_smart_sl_settings, save_smart_sl_setting,
 )
 from ..access import (
     MINIMUM_SUCCESSFUL_SNIPES_FOR_WITHDRAWAL,
@@ -24,7 +25,7 @@ from ..access import (
 )
 from ..keyboards import (
     kb_back, kb_sniper, kb_wallet, kb_wallet_setup, kb_deposit, kb_sniper_edit,
-    kb_alerts, btn, kb,
+    kb_smart_sl, kb_alerts, btn, kb,
 )
 from ..dashboard import cache_dashboard_file_id, send_dashboard
 from ..screens import (
@@ -32,7 +33,7 @@ from ..screens import (
     screen_sniper_panel, screen_sniper_edit,
     screen_withdraw_confirm, screen_trade_history, screen_minimum_balance,
     screen_snipe_minimum_balance, screen_withdrawal_snipe_requirement,
-    trunc, f_sol, f_usd, f_pct, f_price,
+    screen_smart_sl, trunc, f_sol, f_usd, f_pct, f_price,
 )
 from ..state import (
     registered_users, alert_subscribers, wallet_generated, snipe_mode_active,
@@ -58,6 +59,7 @@ def _can_process_after_expired_ack(callback_data: str) -> bool:
         "wallet:history",
         "sniper:panel",
         "sniper:list",
+        "smart_sl:menu",
         "portfolio",
         "alerts:menu",
         "settings:menu",
@@ -68,7 +70,7 @@ def _can_process_after_expired_ack(callback_data: str) -> bool:
         "wins:show",
     }:
         return True
-    return callback_data.startswith("wins:show:")
+    return callback_data.startswith(("wins:show:", "smart_sl:"))
 
 
 async def _send_replacement(message, text: str, markup: InlineKeyboardMarkup):
@@ -457,6 +459,12 @@ async def _execute_buy(query, user_id: int, contract_address: str) -> None:
             ),
         )
     cfg = get_sniper_config(user_id)
+    smart_settings = await get_smart_sl_settings(user_id)
+    effective_stop_loss = (
+        float(smart_settings["stop_loss_percent"])
+        if smart_settings
+        else float(cfg["stop_loss_pct"])
+    )
     tx = _rand_tx()
     w = await get_wallet()
     if not w:
@@ -485,9 +493,10 @@ async def _execute_buy(query, user_id: int, contract_address: str) -> None:
             tx_hash=tx,
             market=market,
             take_profit_percent=cfg["take_profit_pct"],
-            stop_loss_percent=cfg["stop_loss_pct"],
+            stop_loss_percent=effective_stop_loss,
             auto_sell=cfg["auto_sell"],
             minimum_balance_sol=minimum_balance,
+            smart_sl_settings=smart_settings,
         )
     except InsufficientSnipeBalanceError:
         balance = await get_user_balance(user_id)
@@ -925,6 +934,81 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     if data == "sniper:edit":
         cfg = get_sniper_config(user_id)
         return await _edit(query, screen_sniper_edit(cfg), kb_sniper_edit(cfg))
+
+    if data == "smart_sl:menu":
+        settings = await get_smart_sl_settings(user_id)
+        return await _edit(query, screen_smart_sl(settings), kb_smart_sl(settings))
+
+    if data == "smart_sl:noop":
+        return
+
+    if data.startswith("smart_sl:set:"):
+        try:
+            value = float(data.split(":")[2])
+            settings = await save_smart_sl_setting(
+                user_id,
+                "stop_loss_percent",
+                value,
+            )
+        except (ValueError, IndexError):
+            return await _edit(
+                query,
+                "Stop-loss must be between 0 and 100 percent.",
+                kb_back("smart_sl:menu", "◀ Smart SL"),
+            )
+        return await _edit(
+            query,
+            screen_smart_sl(settings),
+            kb_smart_sl(settings),
+        )
+
+    if data == "smart_sl:custom":
+        prompt_message = await _edit_in_place(
+            query,
+            "*Custom Stop-Loss*\n\n"
+            "Enter a number from 0.1 to 100. "
+            "Use `100` for no stop-loss.",
+            kb_back("smart_sl:menu", "Cancel"),
+        )
+        flow = {"type": "smart_sl_custom"}
+        if prompt_message:
+            flow["chat_id"] = prompt_message.chat_id
+            flow["prompt_message_id"] = prompt_message.message_id
+        pending_flows[user_id] = flow
+        return
+
+    if data == "smart_sl:toggle_reentry":
+        current = await get_smart_sl_settings(user_id)
+        settings = await save_smart_sl_setting(
+            user_id,
+            "reentry_enabled",
+            not bool(current and current["reentry_enabled"]),
+        )
+        return await _edit(
+            query,
+            screen_smart_sl(settings),
+            kb_smart_sl(settings),
+        )
+
+    if data.startswith("smart_sl:max:"):
+        try:
+            maximum = int(data.split(":")[2])
+            settings = await save_smart_sl_setting(
+                user_id,
+                "max_reentries",
+                maximum,
+            )
+        except (ValueError, IndexError):
+            return await _edit(
+                query,
+                "Choose between 1 and 3 re-entries.",
+                kb_back("smart_sl:menu", "◀ Smart SL"),
+            )
+        return await _edit(
+            query,
+            screen_smart_sl(settings),
+            kb_smart_sl(settings),
+        )
 
     if data.startswith("sniper:set:"):
         field = data.split(":")[2]

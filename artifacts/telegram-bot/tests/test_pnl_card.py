@@ -68,6 +68,21 @@ class AutomaticClosePnlCardTests(IsolatedAsyncioTestCase):
                 return_value=[position],
             ),
             patch(
+                "bot.database.get_smart_sl_settings_map",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            patch(
+                "bot.database.get_smart_sl_waiting_runs",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "bot.database.expire_smart_sl_runs",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
                 "bot.database.settle_position_if_triggered",
                 new_callable=AsyncMock,
                 return_value=settled,

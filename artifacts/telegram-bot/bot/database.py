@@ -1,6 +1,7 @@
 import asyncio
 import asyncpg
 import secrets
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from typing import Any, Optional
 from .config import (
@@ -102,7 +103,7 @@ async def seed() -> None:
         )
         await conn.execute(
             """CREATE TABLE IF NOT EXISTS bot_transactions (
-                id BIGSERIAL PRIMARY KEY,
+                id SERIAL PRIMARY KEY,
                 telegram_user_id BIGINT NOT NULL REFERENCES bot_accounts(telegram_user_id)
                     ON DELETE CASCADE,
                 transaction_type TEXT NOT NULL CHECK (
@@ -117,7 +118,7 @@ async def seed() -> None:
         )
         await conn.execute(
             """CREATE TABLE IF NOT EXISTS bot_manual_payouts (
-                id BIGSERIAL PRIMARY KEY,
+                id SERIAL PRIMARY KEY,
                 telegram_user_id BIGINT NOT NULL
                     REFERENCES bot_accounts(telegram_user_id) ON DELETE CASCADE,
                 destination_address TEXT NOT NULL,
@@ -189,6 +190,71 @@ async def seed() -> None:
                -- A verified deposit hash may only credit one Telegram account.
                ON bot_transactions(transaction_type, tx_hash)
                WHERE tx_hash IS NOT NULL"""
+        )
+        await conn.execute(
+            """CREATE TABLE IF NOT EXISTS smart_sl_settings (
+                telegram_user_id BIGINT PRIMARY KEY,
+                stop_loss_percent NUMERIC(8,2) NOT NULL DEFAULT 20
+                    CHECK (stop_loss_percent > 0 AND stop_loss_percent <= 100),
+                reentry_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                max_reentries INTEGER NOT NULL DEFAULT 1
+                    CHECK (max_reentries BETWEEN 1 AND 3),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )"""
+        )
+        await conn.execute(
+            """CREATE TABLE IF NOT EXISTS smart_sl_state (
+                id BIGSERIAL PRIMARY KEY,
+                telegram_user_id BIGINT NOT NULL,
+                contract_address TEXT NOT NULL,
+                token_symbol TEXT NOT NULL DEFAULT 'TOKEN',
+                status TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN (
+                        'open', 'waiting_reentry', 'reentry_pending',
+                        'closed', 'cancelled'
+                    )),
+                current_position_id INTEGER,
+                initial_entry_price NUMERIC(30,18) NOT NULL,
+                initial_invested_sol NUMERIC(18,9) NOT NULL,
+                original_liquidity_usd NUMERIC(20,2) NOT NULL DEFAULT 0,
+                stop_loss_percent NUMERIC(8,2) NOT NULL,
+                take_profit_percent NUMERIC(8,2) NOT NULL,
+                auto_sell BOOLEAN NOT NULL DEFAULT TRUE,
+                slippage_percent NUMERIC(6,2) NOT NULL DEFAULT 10,
+                priority_fee TEXT NOT NULL DEFAULT 'auto',
+                reentry_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                max_reentries INTEGER NOT NULL DEFAULT 1
+                    CHECK (max_reentries BETWEEN 1 AND 3),
+                reentries_used INTEGER NOT NULL DEFAULT 0,
+                total_realized_loss NUMERIC(18,9) NOT NULL DEFAULT 0,
+                loss_cap_sol NUMERIC(18,9) NOT NULL,
+                recovery_percent NUMERIC(8,2) NOT NULL DEFAULT 10,
+                recovery_hold_seconds INTEGER NOT NULL DEFAULT 300,
+                cooldown_seconds INTEGER NOT NULL DEFAULT 180,
+                window_seconds INTEGER NOT NULL DEFAULT 3600,
+                stop_out_price NUMERIC(30,18),
+                reentry_amount_sol NUMERIC(18,9),
+                recovery_since TIMESTAMPTZ,
+                stopped_out_at TIMESTAMPTZ,
+                next_reentry_at TIMESTAMPTZ,
+                expires_at TIMESTAMPTZ,
+                lowest_after_stop NUMERIC(30,18),
+                further_drop_recorded BOOLEAN NOT NULL DEFAULT FALSE,
+                recovery_recorded BOOLEAN NOT NULL DEFAULT FALSE,
+                stopouts_count INTEGER NOT NULL DEFAULT 0,
+                recoveries_count INTEGER NOT NULL DEFAULT 0,
+                further_drops_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )"""
+        )
+        await conn.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS smart_sl_state_user_token_idx
+               ON smart_sl_state(telegram_user_id, contract_address)"""
+        )
+        await conn.execute(
+            """CREATE INDEX IF NOT EXISTS smart_sl_state_waiting_idx
+               ON smart_sl_state(status, expires_at)
+               WHERE status IN ('waiting_reentry', 'reentry_pending')"""
         )
 
 
@@ -371,6 +437,614 @@ async def list_custom_snipe_minimums() -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+def _smart_sl_row(row: Any) -> dict[str, Any]:
+    return {
+        "telegram_user_id": int(row["telegram_user_id"]),
+        "stop_loss_percent": float(row["stop_loss_percent"]),
+        "reentry_enabled": bool(row["reentry_enabled"]),
+        "max_reentries": int(row["max_reentries"]),
+    }
+
+
+async def get_smart_sl_settings(user_id: int) -> dict[str, Any] | None:
+    """No row means this user remains on the existing position-level rules."""
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT telegram_user_id, stop_loss_percent, reentry_enabled,
+                      max_reentries
+               FROM smart_sl_settings
+               WHERE telegram_user_id=$1""",
+            user_id,
+        )
+    return _smart_sl_row(row) if row else None
+
+
+async def get_smart_sl_settings_map(user_ids: list[int]) -> dict[int, dict[str, Any]]:
+    if not user_ids:
+        return {}
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT telegram_user_id, stop_loss_percent, reentry_enabled,
+                      max_reentries
+               FROM smart_sl_settings
+               WHERE telegram_user_id=ANY($1::BIGINT[])""",
+            user_ids,
+        )
+    return {
+        int(row["telegram_user_id"]): _smart_sl_row(row)
+        for row in rows
+    }
+
+
+async def save_smart_sl_setting(
+    user_id: int,
+    field: str,
+    value: float | int | bool,
+) -> dict[str, Any]:
+    columns = {
+        "stop_loss_percent": "stop_loss_percent",
+        "reentry_enabled": "reentry_enabled",
+        "max_reentries": "max_reentries",
+    }
+    if field not in columns:
+        raise ValueError("Unknown smart stop-loss setting")
+    if field == "stop_loss_percent":
+        number = Decimal(str(value))
+        if not number.is_finite() or number <= 0 or number > 100:
+            raise ValueError("Stop-loss must be between 0 and 100 percent")
+        value = number
+    elif field == "reentry_enabled":
+        if not isinstance(value, bool):
+            raise ValueError("Re-entry setting must be ON or OFF")
+    elif field == "max_reentries":
+        if not isinstance(value, int) or value < 1 or value > 3:
+            raise ValueError("Maximum re-entries must be from 1 to 3")
+
+    column = columns[field]
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """INSERT INTO smart_sl_settings (telegram_user_id)
+                   VALUES ($1) ON CONFLICT (telegram_user_id) DO NOTHING""",
+                user_id,
+            )
+            await conn.execute(
+                f"""UPDATE smart_sl_settings
+                    SET {column}=$2, updated_at=NOW()
+                    WHERE telegram_user_id=$1""",
+                user_id,
+                value,
+            )
+            if field in {"stop_loss_percent", "max_reentries"}:
+                if field == "stop_loss_percent":
+                    await conn.execute(
+                        """UPDATE smart_sl_state
+                           SET stop_loss_percent=$2,
+                               loss_cap_sol=initial_invested_sol * $2 / 50,
+                               updated_at=NOW()
+                           WHERE telegram_user_id=$1
+                             AND status IN
+                                ('open','waiting_reentry','reentry_pending')""",
+                        user_id,
+                        value,
+                    )
+                else:
+                    await conn.execute(
+                        """UPDATE smart_sl_state
+                           SET max_reentries=$2, updated_at=NOW()
+                           WHERE telegram_user_id=$1
+                             AND status IN
+                                ('open','waiting_reentry','reentry_pending')""",
+                        user_id,
+                        value,
+                    )
+            elif field == "reentry_enabled":
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET reentry_enabled=$2,
+                           status=CASE
+                               WHEN $2=FALSE AND status IN
+                                   ('waiting_reentry','reentry_pending')
+                               THEN 'cancelled'
+                               ELSE status
+                           END,
+                           updated_at=NOW()
+                       WHERE telegram_user_id=$1
+                         AND status IN ('open','waiting_reentry','reentry_pending')""",
+                    user_id,
+                    value,
+                )
+            row = await conn.fetchrow(
+                """SELECT telegram_user_id, stop_loss_percent, reentry_enabled,
+                          max_reentries
+                   FROM smart_sl_settings
+                   WHERE telegram_user_id=$1""",
+                user_id,
+            )
+    return _smart_sl_row(row)
+
+
+async def get_smart_sl_waiting_runs() -> list[dict[str, Any]]:
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT * FROM smart_sl_state
+               WHERE status IN ('waiting_reentry','reentry_pending')
+               ORDER BY stopped_out_at"""
+        )
+    return [dict(row) for row in rows]
+
+
+async def get_smart_sl_stats() -> dict[str, int]:
+    async with pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT COALESCE(SUM(stopouts_count),0) AS stopouts,
+                      COALESCE(SUM(recoveries_count),0) AS recoveries,
+                      COALESCE(SUM(further_drops_count),0) AS further_drops,
+                      COUNT(*) FILTER (
+                          WHERE status IN ('waiting_reentry','reentry_pending')
+                      ) AS waiting
+               FROM smart_sl_state"""
+        )
+    return {
+        "stopouts": int(row["stopouts"] or 0),
+        "recoveries": int(row["recoveries"] or 0),
+        "further_drops": int(row["further_drops"] or 0),
+        "waiting": int(row["waiting"] or 0),
+    }
+
+
+async def advance_smart_sl_run(
+    user_id: int,
+    contract_address: str,
+    current_price: float,
+    current_liquidity: float,
+) -> dict[str, Any] | None:
+    """Persist a fresh-quote decision and mark a ready re-entry atomically."""
+    from .smart_sl import evaluate_reentry_quote, reentry_block_reason
+
+    now = datetime.now(timezone.utc)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                """SELECT * FROM smart_sl_state
+                   WHERE telegram_user_id=$1 AND contract_address=$2
+                     AND status IN ('waiting_reentry','reentry_pending')
+                   FOR UPDATE""",
+                user_id,
+                contract_address,
+            )
+            if not row:
+                return None
+            state = dict(row)
+            blocked_reason = reentry_block_reason(
+                enabled=bool(state["reentry_enabled"]),
+                reentries_used=int(state["reentries_used"]),
+                max_reentries=int(state["max_reentries"]),
+                total_realized_loss=float(state["total_realized_loss"]),
+                loss_cap=float(state["loss_cap_sol"]),
+                original_liquidity=float(state["original_liquidity_usd"] or 0),
+            )
+            if blocked_reason:
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='cancelled', reentry_amount_sol=NULL,
+                           updated_at=NOW()
+                       WHERE id=$1
+                         AND status IN ('waiting_reentry','reentry_pending')""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": blocked_reason,
+                    "state": state,
+                }
+
+            decision = evaluate_reentry_quote(
+                state,
+                current_price,
+                current_liquidity,
+                now,
+            )
+            further_drop = bool(decision.get("further_drop"))
+            lowest_price = min(
+                float(state.get("lowest_after_stop") or current_price),
+                current_price,
+            )
+            if decision["action"] == "cancel":
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='cancelled', reentry_amount_sol=NULL,
+                           updated_at=NOW()
+                       WHERE id=$1
+                         AND status IN ('waiting_reentry','reentry_pending')""",
+                    state["id"],
+                )
+                return {"action": "cancel", "reason": decision["reason"], "state": state}
+
+            if further_drop:
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET further_drops_count=further_drops_count+1,
+                           further_drop_recorded=TRUE,
+                           lowest_after_stop=$2,
+                           recovery_since=$3,
+                           updated_at=NOW()
+                       WHERE id=$1 AND further_drop_recorded=FALSE""",
+                    state["id"],
+                    f"{lowest_price:.18f}",
+                    decision.get("recovery_since"),
+                )
+            if decision.get("recovery_confirmed") and not state.get("recovery_recorded"):
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET recoveries_count=recoveries_count+1,
+                           recovery_recorded=TRUE,
+                           updated_at=NOW()
+                       WHERE id=$1 AND recovery_recorded=FALSE""",
+                    state["id"],
+                )
+            if decision["action"] == "wait":
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status=CASE WHEN status='reentry_pending'
+                                       THEN 'waiting_reentry' ELSE status END,
+                           reentry_amount_sol=CASE WHEN status='reentry_pending'
+                                                   THEN NULL ELSE reentry_amount_sol END,
+                           lowest_after_stop=$2,
+                           recovery_since=$3,
+                           updated_at=NOW()
+                       WHERE id=$1
+                         AND status IN ('waiting_reentry','reentry_pending')""",
+                    state["id"],
+                    f"{lowest_price:.18f}",
+                    decision.get("recovery_since"),
+                )
+                return {
+                    "action": "wait",
+                    "recovery_confirmed": bool(decision.get("recovery_confirmed")),
+                    "state": state,
+                }
+
+            settings_row = await conn.fetchrow(
+                """SELECT minimum_balance_sol FROM custom_snipe_minimums
+                   WHERE telegram_user_id=$1""",
+                user_id,
+            )
+            minimum = (
+                Decimal(str(settings_row["minimum_balance_sol"]))
+                if settings_row
+                else Decimal(str(MINIMUM_SNIPE_BALANCE_SOL))
+            )
+            account = await conn.fetchrow(
+                """SELECT balance_sol FROM bot_accounts
+                   WHERE telegram_user_id=$1 FOR UPDATE""",
+                user_id,
+            )
+            balance = Decimal(str(account["balance_sol"])) if account else Decimal("0")
+            amount = min(
+                Decimal(str(state["initial_invested_sol"])),
+                balance,
+            )
+            if balance < minimum or amount <= 0:
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='cancelled', reentry_amount_sol=NULL,
+                           updated_at=NOW()
+                       WHERE id=$1
+                         AND status IN ('waiting_reentry','reentry_pending')""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": "minimum balance is no longer met",
+                    "state": state,
+                }
+
+            await conn.execute(
+                """UPDATE smart_sl_state
+                   SET status='reentry_pending',
+                       reentry_amount_sol=$4,
+                       recovery_since=$2,
+                       lowest_after_stop=$3,
+                       recovery_recorded=TRUE,
+                       updated_at=NOW()
+                   WHERE id=$1
+                     AND status IN ('waiting_reentry','reentry_pending')""",
+                state["id"],
+                decision["recovery_since"],
+                f"{lowest_price:.18f}",
+                f"{amount:.9f}",
+            )
+            state["reentry_amount_sol"] = amount
+            state["status"] = "reentry_pending"
+            return {
+                "action": "ready",
+                "recovery_confirmed": True,
+                "state": state,
+            }
+
+
+async def expire_smart_sl_runs() -> list[dict[str, Any]]:
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """UPDATE smart_sl_state
+               SET status='cancelled', updated_at=NOW()
+               WHERE status IN ('waiting_reentry','reentry_pending')
+                 AND expires_at <= NOW()
+                 AND NOT EXISTS (
+                     SELECT 1 FROM telegram_user_blocks b
+                     WHERE b.telegram_user_id=smart_sl_state.telegram_user_id
+                 )
+               RETURNING telegram_user_id, contract_address, token_symbol"""
+        )
+    return [dict(row) for row in rows]
+
+
+async def cancel_smart_sl_run(
+    user_id: int,
+    contract_address: str,
+) -> bool:
+    async with pool().acquire() as conn:
+        result = await conn.execute(
+            """UPDATE smart_sl_state
+               SET status='cancelled', updated_at=NOW()
+               WHERE telegram_user_id=$1 AND contract_address=$2
+                 AND status IN ('waiting_reentry','reentry_pending')""",
+            user_id,
+            contract_address,
+        )
+    return result.endswith(" 1")
+
+
+async def execute_smart_reentry(
+    user_id: int,
+    contract_address: str,
+    market: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Buy once for a pending run; state transition and ledger write are atomic."""
+    from .smart_sl import (
+        evaluate_reentry_quote,
+        liquidity_is_safe,
+        reentry_block_reason,
+    )
+
+    try:
+        current_price = Decimal(str(market["price_sol"]))
+        current_liquidity = float(market.get("liquidity") or 0)
+    except (KeyError, TypeError, ValueError, InvalidOperation):
+        return None
+    if not current_price.is_finite() or current_price <= 0:
+        return None
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            blocked_row = await conn.fetchrow(
+                """SELECT telegram_user_id FROM telegram_user_blocks
+                   WHERE telegram_user_id=$1 FOR SHARE""",
+                user_id,
+            )
+            if blocked_row:
+                return {"action": "blocked"}
+
+            state_row = await conn.fetchrow(
+                """SELECT * FROM smart_sl_state
+                   WHERE telegram_user_id=$1 AND contract_address=$2
+                     AND status='reentry_pending'
+                   FOR UPDATE""",
+                user_id,
+                contract_address,
+            )
+            if not state_row:
+                return None
+            state = dict(state_row)
+            blocked_reason = reentry_block_reason(
+                enabled=bool(state["reentry_enabled"]),
+                reentries_used=int(state["reentries_used"]),
+                max_reentries=int(state["max_reentries"]),
+                total_realized_loss=float(state["total_realized_loss"]),
+                loss_cap=float(state["loss_cap_sol"]),
+                original_liquidity=float(state["original_liquidity_usd"] or 0),
+            )
+            if blocked_reason:
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='cancelled', reentry_amount_sol=NULL,
+                           updated_at=NOW()
+                       WHERE id=$1 AND status='reentry_pending'""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": blocked_reason,
+                    "state": state,
+                }
+
+            decision = evaluate_reentry_quote(
+                state,
+                float(current_price),
+                current_liquidity,
+                datetime.now(timezone.utc),
+            )
+            if decision["action"] == "cancel":
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='cancelled', reentry_amount_sol=NULL,
+                           updated_at=NOW()
+                       WHERE id=$1 AND status='reentry_pending'""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": decision["reason"],
+                    "state": state,
+                }
+            if decision["action"] != "ready":
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='waiting_reentry', reentry_amount_sol=NULL,
+                           recovery_since=$2, updated_at=NOW()
+                       WHERE id=$1 AND status='reentry_pending'""",
+                    state["id"],
+                    decision.get("recovery_since"),
+                )
+                return {"action": "wait", "state": state}
+
+            if not liquidity_is_safe(
+                float(state["original_liquidity_usd"] or 0),
+                current_liquidity,
+            ):
+                await conn.execute(
+                    """UPDATE smart_sl_state SET status='cancelled', updated_at=NOW()
+                       WHERE id=$1 AND status='reentry_pending'""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": "liquidity fell by 50% or more from the original buy",
+                    "state": state,
+                }
+
+            minimum_row = await conn.fetchrow(
+                """SELECT minimum_balance_sol FROM custom_snipe_minimums
+                   WHERE telegram_user_id=$1""",
+                user_id,
+            )
+            minimum_balance = (
+                Decimal(str(minimum_row["minimum_balance_sol"]))
+                if minimum_row
+                else Decimal(str(MINIMUM_SNIPE_BALANCE_SOL))
+            )
+            account = await conn.fetchrow(
+                """SELECT balance_sol, wallet_id FROM bot_accounts
+                   WHERE telegram_user_id=$1 FOR UPDATE""",
+                user_id,
+            )
+            amount = Decimal(str(state["reentry_amount_sol"] or 0))
+            balance = Decimal(str(account["balance_sol"])) if account else Decimal("0")
+            if not account or balance < minimum_balance or amount <= 0 or balance < amount:
+                await conn.execute(
+                    """UPDATE smart_sl_state SET status='cancelled', updated_at=NOW()
+                       WHERE id=$1 AND status='reentry_pending'""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": "minimum balance or re-entry amount is unavailable",
+                    "state": state,
+                }
+
+            next_number = int(state["reentries_used"]) + 1
+            tx_hash = f"smart-reentry-{state['id']}-{next_number}"
+            balance_row = await conn.fetchrow(
+                """UPDATE bot_accounts
+                   SET balance_sol=balance_sol-$1, updated_at=NOW()
+                   WHERE telegram_user_id=$2
+                     AND balance_sol >= $1 AND balance_sol >= $3
+                   RETURNING balance_sol""",
+                f"{amount:.9f}",
+                user_id,
+                minimum_balance,
+            )
+            if not balance_row:
+                await conn.execute(
+                    """UPDATE smart_sl_state SET status='cancelled', updated_at=NOW()
+                       WHERE id=$1 AND status='reentry_pending'""",
+                    state["id"],
+                )
+                return {
+                    "action": "cancel",
+                    "reason": "minimum balance or re-entry amount is unavailable",
+                    "state": state,
+                }
+
+            amount_tokens = amount / current_price
+            await conn.execute(
+                """INSERT INTO bot_transactions
+                   (telegram_user_id, transaction_type, amount_sol, balance_after,
+                    tx_hash, description)
+                   VALUES ($1,'trade',$2,$3,$4,$5)""",
+                user_id,
+                f"{-amount:.9f}",
+                balance_row["balance_sol"],
+                tx_hash,
+                f"Smart stop-loss re-entry {state['token_symbol']}",
+            )
+            await conn.execute(
+                """INSERT INTO trades
+                   (telegram_user_id, wallet_id, type, token_symbol, token_name,
+                    contract_address, amount_sol, amount_tokens, price_sol,
+                    tx_hash, status)
+                   VALUES ($1,$2,'buy',$3,$4,$5,$6,$7,$8,$9,
+                           'success'::trade_status)""",
+                user_id,
+                account["wallet_id"],
+                state["token_symbol"],
+                market.get("name") or state["token_symbol"],
+                contract_address,
+                f"{amount:.9f}",
+                f"{amount_tokens:.9f}",
+                f"{current_price:.18f}",
+                tx_hash,
+            )
+            position = await conn.fetchrow(
+                """INSERT INTO positions
+                   (telegram_user_id, wallet_id, token_symbol, token_name,
+                    contract_address, amount_tokens, invested_sol, value_sol,
+                    entry_price_sol, current_price_sol, pnl_percent, pnl_sol,
+                    market_cap_usd, liquidity_usd, take_profit_percent,
+                    stop_loss_percent, auto_sell)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$8,'0','0',$9,$10,$11,$12,$13)
+                   RETURNING id""",
+                user_id,
+                account["wallet_id"],
+                state["token_symbol"],
+                market.get("name") or state["token_symbol"],
+                contract_address,
+                f"{amount_tokens:.9f}",
+                f"{amount:.9f}",
+                f"{current_price:.18f}",
+                f"{float(market.get('market_cap') or 0):.2f}",
+                f"{current_liquidity:.2f}",
+                f"{float(state['take_profit_percent']):.2f}",
+                f"{float(state['stop_loss_percent']):.2f}",
+                bool(state["auto_sell"]),
+            )
+            await conn.execute(
+                """INSERT INTO snipers
+                   (telegram_user_id, wallet_id, contract_address,
+                    buy_amount_sol, slippage_percent, priority_fee, status, attempts)
+                   VALUES ($1,$2,$3,$4,$5,$6::priority_fee,'sniped'::sniper_status,1)""",
+                user_id,
+                account["wallet_id"],
+                contract_address,
+                f"{amount:.9f}",
+                f"{float(state['slippage_percent']):.2f}",
+                state["priority_fee"],
+            )
+            await conn.execute(
+                """UPDATE smart_sl_state
+                   SET status='open', current_position_id=$2,
+                       reentries_used=reentries_used+1,
+                       stop_out_price=NULL, reentry_amount_sol=NULL,
+                       recovery_since=NULL, stopped_out_at=NULL,
+                       next_reentry_at=NULL, expires_at=NULL,
+                       lowest_after_stop=NULL, further_drop_recorded=FALSE,
+                       recovery_recorded=FALSE, updated_at=NOW()
+                   WHERE id=$1 AND status='reentry_pending'""",
+                state["id"],
+                int(position["id"]),
+            )
+            return {
+                "action": "bought",
+                "position_id": int(position["id"]),
+                "symbol": state["token_symbol"],
+                "price_sol": float(current_price),
+                "amount_sol": float(amount),
+                "reentries_used": next_number,
+                "max_reentries": int(state["max_reentries"]),
+            }
 
 
 async def is_user_blocked(user_id: int) -> bool:
@@ -910,6 +1584,7 @@ async def execute_user_trade(
     stop_loss_percent: float = 20,
     auto_sell: bool = True,
     minimum_balance_sol: Decimal | str | float = MINIMUM_SNIPE_BALANCE_SOL,
+    smart_sl_settings: dict[str, Any] | None = None,
 ) -> int:
     """Debit, ledger, and persist a trade/sniper atomically for one user."""
     if amount_sol <= 0:
@@ -1000,6 +1675,67 @@ async def execute_user_trade(
                 f"{stop_loss_percent:.2f}",
                 auto_sell,
             )
+            if smart_sl_settings:
+                from .smart_sl import loss_cap_sol
+
+                sl_percent = float(smart_sl_settings["stop_loss_percent"])
+                original_amount = Decimal(f"{amount_sol:.9f}")
+                cap = Decimal(
+                    f"{loss_cap_sol(float(original_amount), sl_percent):.9f}"
+                )
+                await conn.execute(
+                    """INSERT INTO smart_sl_state
+                       (telegram_user_id, contract_address, token_symbol, status,
+                        current_position_id, initial_entry_price,
+                        initial_invested_sol, original_liquidity_usd,
+                        stop_loss_percent, take_profit_percent, auto_sell, slippage_percent,
+                        priority_fee, reentry_enabled, max_reentries, loss_cap_sol)
+                       VALUES ($1,$2,$3,'open',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+                       ON CONFLICT (telegram_user_id, contract_address)
+                       DO UPDATE SET
+                           token_symbol=EXCLUDED.token_symbol,
+                           status='open',
+                           current_position_id=EXCLUDED.current_position_id,
+                           initial_entry_price=EXCLUDED.initial_entry_price,
+                           initial_invested_sol=EXCLUDED.initial_invested_sol,
+                           original_liquidity_usd=EXCLUDED.original_liquidity_usd,
+                           stop_loss_percent=EXCLUDED.stop_loss_percent,
+                           take_profit_percent=EXCLUDED.take_profit_percent,
+                           auto_sell=EXCLUDED.auto_sell,
+                           slippage_percent=EXCLUDED.slippage_percent,
+                           priority_fee=EXCLUDED.priority_fee,
+                           reentry_enabled=EXCLUDED.reentry_enabled,
+                           max_reentries=EXCLUDED.max_reentries,
+                           reentries_used=0,
+                           total_realized_loss=0,
+                           loss_cap_sol=EXCLUDED.loss_cap_sol,
+                           stop_out_price=NULL,
+                           reentry_amount_sol=NULL,
+                           recovery_since=NULL,
+                           stopped_out_at=NULL,
+                           next_reentry_at=NULL,
+                           expires_at=NULL,
+                           lowest_after_stop=NULL,
+                           further_drop_recorded=FALSE,
+                           recovery_recorded=FALSE,
+                           updated_at=NOW()
+                       WHERE smart_sl_state.status IN ('closed','cancelled')""",
+                    user_id,
+                    contract_address,
+                    market.get("symbol") or "TOKEN",
+                    int(position["id"]),
+                    f"{price_sol:.18f}",
+                    f"{amount_sol:.9f}",
+                    f"{float(market.get('liquidity') or 0):.2f}",
+                    f"{sl_percent:.2f}",
+                    f"{take_profit_percent:.2f}",
+                    auto_sell,
+                    f"{slippage_percent:.2f}",
+                    priority_fee,
+                    bool(smart_sl_settings.get("reentry_enabled")),
+                    int(smart_sl_settings.get("max_reentries", 1)),
+                    cap,
+                )
             return int(position["id"])
 
 
@@ -1010,6 +1746,7 @@ async def settle_position_if_triggered(
     *,
     force: bool = False,
     user_id: int | None = None,
+    smart_sl_settings: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Close an open position and credit its remaining market value.
 
@@ -1041,6 +1778,18 @@ async def settle_position_if_triggered(
             if not position:
                 return None
 
+            smart_state = None
+            if smart_sl_settings is not None:
+                smart_state = await conn.fetchrow(
+                    """SELECT * FROM smart_sl_state
+                       WHERE telegram_user_id=$1 AND contract_address=$2
+                         AND current_position_id=$3 AND status='open'
+                       FOR UPDATE""",
+                    position["telegram_user_id"],
+                    position["contract_address"],
+                    position_id,
+                )
+
             try:
                 current_price = Decimal(str(current_price_sol))
                 amount_tokens = Decimal(str(position["amount_tokens"]))
@@ -1063,15 +1812,32 @@ async def settle_position_if_triggered(
                 )
                 return None
             take_profit_percent = float(position["take_profit_percent"])
-            stop_loss_percent = float(position["stop_loss_percent"])
+            if smart_state:
+                smart_sl_settings = {
+                    "stop_loss_percent": float(smart_state["stop_loss_percent"]),
+                    "reentry_enabled": bool(smart_state["reentry_enabled"]),
+                    "max_reentries": int(smart_state["max_reentries"]),
+                }
+            from .smart_sl import (
+                effective_stop_loss_percent,
+                stop_loss_triggered,
+            )
+            stop_loss_percent = effective_stop_loss_percent(
+                float(position["stop_loss_percent"]),
+                smart_sl_settings,
+            )
 
-            if not force and (
-                not position["auto_sell"]
-                or (
-                    pnl_percent < take_profit_percent
-                    and pnl_percent > -stop_loss_percent
-                )
-            ):
+            take_profit_hit = pnl_percent >= take_profit_percent
+            stop_loss_hit = stop_loss_triggered(
+                pnl_percent,
+                stop_loss_percent,
+            )
+            take_profit_exit = position["auto_sell"] and take_profit_hit
+            stop_loss_exit = stop_loss_hit and (
+                position["auto_sell"] or smart_sl_settings is not None
+            )
+
+            if not force and not (take_profit_exit or stop_loss_exit):
                 await conn.execute(
                     """UPDATE positions
                        SET value_sol=$1, current_price_sol=$2, pnl_percent=$3,
@@ -1091,7 +1857,7 @@ async def settle_position_if_triggered(
                 "manual_close"
                 if force
                 else "take_profit"
-                if pnl_percent >= take_profit_percent
+                if take_profit_exit
                 else "stop_loss"
             )
             tx_prefix = "internal-close" if force else "auto-sell"
@@ -1142,6 +1908,106 @@ async def settle_position_if_triggered(
                 f"{pnl_sol:.9f}",
                 tx_hash,
             )
+
+            smart_reentry_armed = False
+            smart_cancel_reason = None
+            smart_cap_reached = False
+            if smart_state and reason == "stop_loss":
+                from .smart_sl import reentry_block_reason
+
+                realized_loss = max(Decimal("0"), invested_sol - value_sol)
+                total_loss = (
+                    Decimal(str(smart_state["total_realized_loss"]))
+                    + realized_loss
+                )
+                original_investment = Decimal(
+                    str(smart_state["initial_invested_sol"])
+                )
+                cap = Decimal(str(smart_state["loss_cap_sol"]))
+                max_reentries = int(smart_state["max_reentries"])
+                reentries_used = int(smart_state["reentries_used"])
+                reentry_enabled = bool(smart_state["reentry_enabled"])
+                liquidity_baseline = float(
+                    smart_state["original_liquidity_usd"] or 0
+                )
+                smart_cancel_reason = reentry_block_reason(
+                    enabled=reentry_enabled,
+                    reentries_used=reentries_used,
+                    max_reentries=max_reentries,
+                    total_realized_loss=float(total_loss),
+                    loss_cap=float(cap),
+                    original_liquidity=liquidity_baseline,
+                )
+                smart_cap_reached = smart_cancel_reason == "total loss cap reached"
+
+                if smart_cancel_reason is None:
+                    smart_reentry_armed = True
+                    await conn.execute(
+                        """UPDATE smart_sl_state
+                           SET status='waiting_reentry',
+                               current_position_id=NULL,
+                               total_realized_loss=$2,
+                               stop_out_price=$3,
+                               stopped_out_at=NOW(),
+                               next_reentry_at=NOW() +
+                                   make_interval(secs => cooldown_seconds),
+                               expires_at=NOW() +
+                                   make_interval(secs => window_seconds),
+                               recovery_since=NULL,
+                               lowest_after_stop=$3,
+                               further_drop_recorded=FALSE,
+                               recovery_recorded=FALSE,
+                               stopouts_count=stopouts_count+
+                                   CASE WHEN $4 THEN 1 ELSE 0 END,
+                               updated_at=NOW()
+                           WHERE id=$1""",
+                        smart_state["id"],
+                        f"{total_loss:.9f}",
+                        f"{current_price_sol:.18f}",
+                        smart_reentry_armed,
+                    )
+                else:
+                    await conn.execute(
+                        """UPDATE smart_sl_state
+                           SET status='cancelled',
+                               current_position_id=NULL,
+                               total_realized_loss=$2,
+                               stop_out_price=$3,
+                               stopped_out_at=NOW(),
+                               updated_at=NOW()
+                           WHERE id=$1""",
+                        smart_state["id"],
+                        f"{total_loss:.9f}",
+                        f"{current_price_sol:.18f}",
+                    )
+            elif smart_state:
+                await conn.execute(
+                    """UPDATE smart_sl_state
+                       SET status='closed', current_position_id=NULL,
+                           updated_at=NOW()
+                       WHERE id=$1""",
+                    smart_state["id"],
+                )
+            elif (
+                reason == "stop_loss"
+                and smart_sl_settings
+                and bool(smart_sl_settings.get("reentry_enabled"))
+            ):
+                from .smart_sl import loss_cap_sol
+
+                sl_percent = float(smart_sl_settings["stop_loss_percent"])
+                original_investment = Decimal(str(position["invested_sol"]))
+                cap = Decimal(
+                    f"{loss_cap_sol(float(original_investment), sl_percent):.9f}"
+                )
+                realized_loss = max(Decimal("0"), invested_sol - value_sol)
+                if realized_loss >= cap:
+                    smart_cap_reached = True
+                    smart_cancel_reason = "total loss cap reached"
+                else:
+                    smart_cancel_reason = (
+                        "original buy liquidity is unavailable for this position"
+                    )
             await conn.execute(
                 "DELETE FROM positions WHERE id=$1",
                 position_id,
@@ -1171,6 +2037,12 @@ async def settle_position_if_triggered(
                 "pnl_percent": pnl_percent,
                 "balance_sol": float(balance_row["balance_sol"]),
                 "tx_hash": tx_hash,
+                "entry_price_sol": float(position["entry_price_sol"]),
+                "realized_loss_sol": float(max(Decimal("0"), invested_sol - value_sol)),
+                "smart_sl_active": bool(smart_state or smart_sl_settings),
+                "smart_reentry_armed": smart_reentry_armed,
+                "smart_cancel_reason": smart_cancel_reason,
+                "smart_cap_reached": smart_cap_reached,
             }
 
 

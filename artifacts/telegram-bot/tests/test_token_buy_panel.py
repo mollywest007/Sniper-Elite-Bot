@@ -302,6 +302,11 @@ class TokenBuyPanelTests(IsolatedAsyncioTestCase):
                 return_value=cfg,
             ),
             patch(
+                "bot.handlers.callbacks.get_smart_sl_settings",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
                 "bot.handlers.callbacks.execute_user_trade",
                 new_callable=AsyncMock,
                 return_value=41,

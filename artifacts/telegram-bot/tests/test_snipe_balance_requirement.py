@@ -95,6 +95,11 @@ class SnipeBalanceRequirementTests(IsolatedAsyncioTestCase):
                 return_value=None,
             ),
             patch(
+                "bot.handlers.callbacks.get_smart_sl_settings",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
                 "bot.handlers.callbacks.get_wallet",
                 new_callable=AsyncMock,
                 return_value=None,
@@ -120,6 +125,11 @@ class SnipeBalanceRequirementTests(IsolatedAsyncioTestCase):
                 "bot.handlers.callbacks.get_custom_snipe_minimum",
                 new_callable=AsyncMock,
                 return_value=2.5,
+            ),
+            patch(
+                "bot.handlers.callbacks.get_smart_sl_settings",
+                new_callable=AsyncMock,
+                return_value=None,
             ),
             patch(
                 "bot.handlers.callbacks.get_wallet",

@@ -55,6 +55,13 @@ and commands. There is no website or browser dashboard.
 - `/block <username or Telegram ID> [reason]` — owner-only access block with confirmation
 - `/unblock <username or Telegram ID>` — owner-only unblock with confirmation
 - `/blocked` — owner-only list of blocked users
+- `/smartsl_stats` — owner-only smart stop-loss recovery and drop counts
+
+Users can open **Sniper → Edit Config → Smart SL & Re-entry** to choose a
+stop-loss percent, enable re-entry, and set a limit of one to three re-entries.
+This feature is opt-in; users without a saved setting retain their current
+position TP/SL behavior. Re-entry uses the bot's internal ledger and fresh
+market quotes, not on-chain swaps.
 
 ## Setup
 
