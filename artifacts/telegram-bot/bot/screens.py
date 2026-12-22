@@ -200,6 +200,11 @@ def screen_smart_sl(settings: dict | None) -> str:
         else "_Not customized — existing position rules remain_"
     )
     reentry = "ON" if settings and settings["reentry_enabled"] else "OFF"
+    reentry_help = (
+        "Re-entry is ON."
+        if reentry == "ON"
+        else "Re-entry is OFF until you turn it on."
+    )
     max_reentries = int(settings["max_reentries"]) if settings else 1
     return (
         "🛡 *Smart Stop-Loss & Re-entry*\n\n"
@@ -208,7 +213,7 @@ def screen_smart_sl(settings: dict | None) -> str:
         f"Max re-entries per coin  `{max_reentries}`\n\n"
         "Choose a stop-loss preset or custom percent. "
         "`100%` means no stop-loss.\n"
-        "Re-entry is OFF until you turn it on.\n\n"
+        f"{reentry_help}\n\n"
         "Recovery needs a 10% rise held for 5 minutes. "
         "A 50% liquidity drop cancels re-entry.\n"
         "Safety uses quote and liquidity only; no rug checker is available.\n"

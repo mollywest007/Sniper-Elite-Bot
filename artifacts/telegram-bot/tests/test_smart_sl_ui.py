@@ -24,3 +24,16 @@ class SmartStopLossUiTests(unittest.TestCase):
         self.assertIn("smart_sl:custom", callbacks)
         self.assertIn("smart_sl:set:100", callbacks)
         self.assertIn("smart_sl:max:3", callbacks)
+
+    def test_enabled_reentry_copy_does_not_say_it_is_off(self):
+        screen = screen_smart_sl(
+            {
+                "stop_loss_percent": 20,
+                "reentry_enabled": True,
+                "max_reentries": 1,
+            }
+        )
+
+        self.assertIn("Re-entry   `ON`", screen)
+        self.assertIn("Re-entry is ON.", screen)
+        self.assertNotIn("Re-entry is OFF until", screen)
