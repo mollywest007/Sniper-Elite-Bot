@@ -22,6 +22,10 @@ class WalletTransferError(RuntimeError):
     """Raised when a signed SOL transfer cannot be submitted."""
 
 
+class DepositVerificationUnavailable(RuntimeError):
+    """Raised when the Solana RPC cannot be reached to verify a deposit."""
+
+
 def _http_client() -> httpx.AsyncClient:
     global _client
     if _client is None:
@@ -83,12 +87,13 @@ async def fetch_deposit(
         ],
     }
     short_signature = f"{signature[:8]}...{signature[-8:]}"
-    for attempt in range(2):
+    last_rpc_failure: str | None = None
+    for attempt in range(3):
         try:
             resp = await _http_client().post(
                 SOLANA_RPC,
                 json=payload,
-                timeout=httpx.Timeout(2.5, connect=1.0),
+                timeout=httpx.Timeout(8.0, connect=3.0),
             )
             if resp.status_code != 200:
                 logger.warning(
@@ -96,7 +101,12 @@ async def fetch_deposit(
                     resp.status_code,
                     short_signature,
                 )
+                if resp.status_code == 429 or resp.status_code >= 500:
+                    last_rpc_failure = f"HTTP {resp.status_code}"
+                else:
+                    return None
             else:
+                last_rpc_failure = None
                 data = resp.json()
                 if data.get("error"):
                     error = data["error"]
@@ -105,6 +115,7 @@ async def fetch_deposit(
                         short_signature,
                         error.get("message", "unknown RPC error"),
                     )
+                    return None
                 else:
                     result = data.get("result")
                     if not result:
@@ -167,13 +178,18 @@ async def fetch_deposit(
                             return None
                         return lamports / LAMPORTS_PER_SOL
         except Exception as exc:
-            logger.error(
-                "Solana deposit verification error for %s: %s",
+            last_rpc_failure = type(exc).__name__
+            logger.exception(
+                "Solana deposit verification error for %s (%s)",
                 short_signature,
-                exc,
+                last_rpc_failure,
             )
-        if attempt < 1:
-            await asyncio.sleep(0.35)
+        if attempt < 2:
+            await asyncio.sleep(0.5 * (attempt + 1))
+    if last_rpc_failure is not None:
+        raise DepositVerificationUnavailable(
+            f"Solana RPC remained unavailable ({last_rpc_failure})"
+        )
     return None
 
 

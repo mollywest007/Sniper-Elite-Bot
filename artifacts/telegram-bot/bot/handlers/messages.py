@@ -256,11 +256,20 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
             )
             return
         from ..config import BOT_WALLET_ADDRESS
-        from ..solana import fetch_deposit
+        from ..solana import DepositVerificationUnavailable, fetch_deposit
         status_message = await message.reply_text(
             "🔎 Checking that the transaction is confirmed on Solana…"
         )
-        amount = await fetch_deposit(tx_hash, BOT_WALLET_ADDRESS)
+        try:
+            amount = await fetch_deposit(tx_hash, BOT_WALLET_ADDRESS)
+        except DepositVerificationUnavailable:
+            await status_message.edit_text(
+                "Solana's verification service is temporarily unavailable. "
+                "Your deposit has not been credited. Don't send SOL again; "
+                "try verifying this transaction hash again shortly.",
+                reply_markup=kb([btn("Verify Again", "deposit:verify")]),
+            )
+            return
         if amount is None:
             await status_message.edit_text(
                 "Deposit not verified.\n\n"
