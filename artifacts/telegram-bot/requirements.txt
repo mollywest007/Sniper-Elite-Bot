@@ -7,3 +7,5 @@ pillow>=13.0.0
 anyio>=4.16.0
 certifi>=2026.11.20
 idna>=3.18
+solana==0.40.3
+solders==0.29.0
