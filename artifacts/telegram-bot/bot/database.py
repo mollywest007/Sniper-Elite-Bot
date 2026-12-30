@@ -54,6 +54,44 @@ def pool() -> asyncpg.Pool:
     return _pool
 
 
+RAILWAY_REQUIRED_TABLES = {
+    "bot_accounts",
+    "bot_manual_payouts",
+    "bot_transactions",
+    "bot_users",
+    "copy_trades",
+    "custom_snipe_minimums",
+    "dca_setups",
+    "limit_orders",
+    "notifications",
+    "positions",
+    "settings",
+    "smart_sl_settings",
+    "smart_sl_state",
+    "snipers",
+    "telegram_user_blocks",
+    "trades",
+    "wallets",
+}
+
+
+async def validate_existing_schema() -> None:
+    """Validate a migrated Railway database without changing its schema or rows."""
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT table_name
+               FROM information_schema.tables
+               WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"""
+        )
+    present = {row["table_name"] for row in rows}
+    missing = sorted(RAILWAY_REQUIRED_TABLES - present)
+    if missing:
+        raise RuntimeError(
+            "Railway database is missing required tables; migrate the production "
+            f"database before starting the bot: {', '.join(missing)}"
+        )
+
+
 async def seed() -> None:
     async with pool().acquire() as conn:
         wallets = await conn.fetch("SELECT id, address FROM wallets LIMIT 1")

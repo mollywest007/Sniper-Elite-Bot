@@ -22,6 +22,7 @@ from bot.database import (
     init_pool,
     close_pool,
     seed,
+    validate_existing_schema,
     load_wallet_generated_users,
     touch_bot_user,
     get_user_ids_pending_username_backfill,
@@ -67,6 +68,12 @@ _conflict_started_at: float | None = None
 _conflict_retry_number = 0
 _conflict_seen_this_attempt = False
 _readiness_server: asyncio.Server | None = None
+
+
+def is_railway_runtime() -> bool:
+    return os.environ.get("RAILWAY_RUNTIME") == "1" or bool(
+        os.environ.get("RAILWAY_ENVIRONMENT")
+    )
 
 
 class MissingTelegramBotTokenError(RuntimeError):
@@ -160,7 +167,7 @@ async def start_readiness_server(port: int | None = None) -> asyncio.Server | No
 
     configured_port = os.environ.get("PORT") if port is None else str(port)
     if not configured_port:
-        if os.environ.get("REPLIT_DEPLOYMENT"):
+        if os.environ.get("REPLIT_DEPLOYMENT") or is_railway_runtime():
             raise RuntimeError("PORT is required for the deployment readiness endpoint")
         logger.info("Readiness HTTP server skipped because PORT is not set")
         return None
@@ -181,6 +188,16 @@ async def start_readiness_server(port: int | None = None) -> asyncio.Server | No
     actual_port = _readiness_server.sockets[0].getsockname()[1]
     logger.info("Readiness HTTP server listening on 0.0.0.0:%d", actual_port)
     return _readiness_server
+
+
+async def initialize_runtime_database() -> None:
+    await init_pool()
+    if is_railway_runtime():
+        await validate_existing_schema()
+        logger.info("Railway database schema validated without startup DDL")
+    else:
+        await seed()
+        logger.info("Database initialization and seed completed")
 
 
 async def close_readiness_server() -> None:
@@ -365,14 +382,19 @@ async def backfill_telegram_usernames(bot) -> tuple[int, int]:
 async def post_init(app: Application) -> None:
     global _last_network_error_log_at
     _last_network_error_log_at = 0.0
-    runtime = "DEPLOYMENT" if os.environ.get("REPLIT_DEPLOYMENT") else "WORKSPACE"
+    runtime = (
+        "RAILWAY"
+        if is_railway_runtime()
+        else "DEPLOYMENT"
+        if os.environ.get("REPLIT_DEPLOYMENT")
+        else "WORKSPACE"
+    )
     logger.info("%s START: Telegram bot initialization is running", runtime)
     from bot.state import wallet_generated
     await start_readiness_server()
     await prepare_telegram_polling(app.bot)
-    await init_pool()
-    await seed()
-    logger.info("SERVICE CONNECTION ESTABLISHED: database initialization and seed completed")
+    await initialize_runtime_database()
+    logger.info("SERVICE CONNECTION ESTABLISHED: database connection is ready")
     if os.environ.get("REPLIT_DEPLOYMENT"):
         await backfill_telegram_usernames(app.bot)
     persisted = await load_wallet_generated_users()
@@ -480,7 +502,13 @@ def build_application(token: str) -> Application:
 
 def main() -> None:
     global _conflict_seen_this_attempt
-    runtime = "DEPLOYMENT" if os.environ.get("REPLIT_DEPLOYMENT") else "WORKSPACE"
+    runtime = (
+        "RAILWAY"
+        if is_railway_runtime()
+        else "DEPLOYMENT"
+        if os.environ.get("REPLIT_DEPLOYMENT")
+        else "WORKSPACE"
+    )
     logger.info("%s START: Telegram bot process started", runtime)
     try:
         bot_token = load_telegram_bot_token()

@@ -79,6 +79,25 @@ After a fresh import:
 5. Do not run the workspace poller while the VM deployment is active.
 6. Send `/start` to the bot in Telegram.
 
+## Railway preparation
+
+- Railway start command: `bash scripts/start-telegram-bot-railway.sh`
+- Required variable names: `BOT_TOKEN` or `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`,
+  `PORT`. The Railway launcher sets its internal `RAILWAY_RUNTIME` marker.
+- Optional variable names: `BOT_WALLET_ADDRESS`, `BOT_WALLET_PRIVATE_KEY`,
+  `BOT_ADMIN_TELEGRAM_ID`, `COOLDOWN_MS`.
+- Railway startup validates that the migrated tables exist; it does not run
+  `seed()`, create/alter tables, or rewrite the wallet row.
+- To copy production data one time into a new empty Railway database, run
+  `python scripts/migrate-production-to-railway.py` from the repository root.
+  It asks for both database URLs with hidden prompts, prints no URLs, rejects a
+  non-empty target, shows source counts, and requires typing `COPY` before it
+  starts. It streams a read-only source snapshot through `pg_dump` into a
+  single-transaction `pg_restore`, then compares target counts. Do not run it
+  against a target that already contains data.
+- The Replit deployment continues to use
+  `bash scripts/start-telegram-bot.sh`.
+
 ## Architecture decisions
 
 - Telegram is the only user interface; web frontend and API workflows are not
