@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import getpass
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,48 @@ SELECT
 
 class MigrationError(RuntimeError):
     """A safe, user-displayable migration error that contains no connection URL."""
+
+
+class PostgreSQLClientError(RuntimeError):
+    """A safe marker for a failing pg_dump or pg_restore process."""
+
+
+SQLSTATE_PATTERN = re.compile(
+    r"(?:SQLSTATE(?:\s*[:=]\s*|\s+)|ERROR:\s*)([0-9A-Z]{5})\b"
+)
+
+
+def safe_failure(step: str, exc: Exception, sqlstate: str | None = None) -> MigrationError:
+    code = sqlstate or getattr(exc, "sqlstate", None)
+    if not isinstance(code, str) or not re.fullmatch(r"[0-9A-Z]{5}", code):
+        code = "not reported"
+    return MigrationError(
+        f"{step} failed (error class: {type(exc).__name__}; SQLSTATE: {code})."
+    )
+
+
+async def run_async_step(step: str, operation):
+    try:
+        return await operation
+    except MigrationError:
+        raise
+    except Exception as exc:
+        raise safe_failure(step, exc) from None
+
+
+def stderr_sqlstate(stderr_file) -> str | None:
+    stderr_file.seek(0)
+    for line in stderr_file:
+        match = SQLSTATE_PATTERN.search(line.decode("utf-8", errors="replace"))
+        if match:
+            return match.group(1)
+    return None
+
+
+def stderr_has_client_error(stderr_file, tool: str) -> bool:
+    stderr_file.seek(0)
+    prefix = f"{tool}: error:".encode()
+    return any(line.startswith(prefix) for line in stderr_file)
 
 
 def normalize_dsn(url: str) -> str:
@@ -183,24 +226,28 @@ def stream_dump_to_target(
 ) -> None:
     for tool in ("pg_dump", "pg_restore"):
         if not shutil.which(tool):
-            raise MigrationError(
-                f"{tool} is required; run this script on a machine with PostgreSQL client tools."
+            raise safe_failure(
+                "dump" if tool == "pg_dump" else "restore",
+                FileNotFoundError(tool),
             )
 
     with tempfile.TemporaryFile() as dump_stderr, tempfile.TemporaryFile() as restore_stderr:
-        dump = subprocess.Popen(
-            [
-                "pg_dump",
-                "--format=custom",
-                "--blobs",
-                "--no-owner",
-                "--no-acl",
-                f"--snapshot={snapshot_id}",
-            ],
-            env=source_env,
-            stdout=subprocess.PIPE,
-            stderr=dump_stderr,
-        )
+        try:
+            dump = subprocess.Popen(
+                [
+                    "pg_dump",
+                    "--format=custom",
+                    "--blobs",
+                    "--no-owner",
+                    "--no-acl",
+                    f"--snapshot={snapshot_id}",
+                ],
+                env=source_env,
+                stdout=subprocess.PIPE,
+                stderr=dump_stderr,
+            )
+        except Exception as exc:
+            raise safe_failure("dump", exc) from None
         assert dump.stdout is not None
         try:
             restore = subprocess.Popen(
@@ -217,18 +264,28 @@ def stream_dump_to_target(
                 stdout=subprocess.DEVNULL,
                 stderr=restore_stderr,
             )
-        except Exception:
+        except Exception as exc:
             dump.terminate()
             dump.wait()
-            raise
+            raise safe_failure("restore", exc) from None
         dump.stdout.close()
         restore_code = restore.wait()
         dump_code = dump.wait()
         if dump_code != 0 or restore_code != 0:
-            raise MigrationError(
-                "PostgreSQL dump/restore failed "
-                f"(pg_dump exit {dump_code}, pg_restore exit {restore_code}). "
-                "The source was read-only; the target restore was transactional."
+            if restore_code != 0 and stderr_has_client_error(
+                restore_stderr, "pg_restore"
+            ):
+                code = stderr_sqlstate(restore_stderr)
+                raise safe_failure(
+                    "restore",
+                    PostgreSQLClientError(),
+                    code,
+                )
+            code = stderr_sqlstate(dump_stderr)
+            raise safe_failure(
+                "dump",
+                PostgreSQLClientError(),
+                code,
             )
 
 
@@ -260,17 +317,24 @@ async def migrate() -> None:
     if connection_identity(source_url) == connection_identity(target_url):
         raise MigrationError("Source and target must be different databases.")
 
-    if not await target_is_empty(target_url):
+    target_empty = await run_async_step(
+        "connect to target", target_is_empty(target_url)
+    )
+    if not target_empty:
         raise MigrationError(
             "The target is not empty. No copy was started; use a new empty database."
         )
 
-    source = await asyncpg.connect(normalize_dsn(source_url))
+    source = await run_async_step(
+        "connect to source", asyncpg.connect(normalize_dsn(source_url))
+    )
     transaction = source.transaction(isolation="repeatable_read", readonly=True)
-    await transaction.start()
+    await run_async_step("connect to source", transaction.start())
     try:
-        snapshot_id = await source.fetchval("SELECT pg_export_snapshot()")
-        before = await table_counts(source)
+        snapshot_id = await run_async_step(
+            "connect to source", source.fetchval("SELECT pg_export_snapshot()")
+        )
+        before = await run_async_step("connect to source", table_counts(source))
         print_source_counts(before)
         confirmation = input(
             "\nType COPY to stream this production snapshot into the empty target: "
@@ -288,9 +352,11 @@ async def migrate() -> None:
         await transaction.rollback()
         await source.close()
 
-    target = await asyncpg.connect(normalize_dsn(target_url))
+    target = await run_async_step(
+        "connect to target", asyncpg.connect(normalize_dsn(target_url))
+    )
     try:
-        after = await table_counts(target)
+        after = await run_async_step("connect to target", table_counts(target))
     finally:
         await target.close()
 
@@ -314,10 +380,9 @@ def main() -> int:
     except (KeyboardInterrupt, EOFError):
         print("\nMigration cancelled. No source changes were made.", file=sys.stderr)
         return 130
-    except Exception:
+    except Exception as exc:
         print(
-            "Migration failed. Connection details were suppressed; "
-            "check database access and PostgreSQL client versions.",
+            safe_failure("migration", exc),
             file=sys.stderr,
         )
         return 1
