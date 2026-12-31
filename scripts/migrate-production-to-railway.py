@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 import asyncpg
 
@@ -122,6 +122,74 @@ def normalize_dsn(url: str) -> str:
     if url.startswith("postgres://"):
         return "postgresql://" + url[len("postgres://") :]
     return url
+
+
+def clean_pasted_url(raw_url: str) -> str:
+    """Remove pasted whitespace and require SSL when the URL omits sslmode."""
+    cleaned = re.sub(r"\s+", "", raw_url)
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return cleaned
+
+    options = parse_qs(parsed.query, keep_blank_values=True)
+    has_sslmode = any(
+        key.lower() == "sslmode"
+        and any(value.strip() for value in values)
+        for key, values in options.items()
+    )
+    if not has_sslmode:
+        query = parsed.query + ("&" if parsed.query else "") + "sslmode=require"
+        cleaned = urlunsplit(parsed._replace(query=query))
+    return cleaned
+
+
+def print_redacted_url_check(label: str, raw_url: str, cleaned_url: str) -> None:
+    try:
+        pasted = urlsplit(re.sub(r"\s+", "", raw_url))
+        parsed = urlsplit(cleaned_url)
+        scheme = parsed.scheme.lower()
+        if scheme not in {"postgres", "postgresql"}:
+            scheme = "invalid/other"
+        host = parsed.hostname or ""
+        database = unquote(parsed.path.lstrip("/")) or "<missing>"
+        pasted_options = parse_qs(pasted.query, keep_blank_values=True)
+        pasted_ssl_required = any(
+            key.lower() == "sslmode"
+            and any(value.lower() == "require" for value in values)
+            for key, values in pasted_options.items()
+        )
+        script_added_sslmode = not any(
+            key.lower() == "sslmode"
+            and any(value.strip() for value in values)
+            for key, values in pasted_options.items()
+        )
+    except ValueError:
+        scheme = "invalid/other"
+        host = ""
+        database = "<unavailable>"
+        pasted_ssl_required = False
+        script_added_sslmode = False
+
+    leading_space = raw_url[:1].isspace()
+    trailing_space = raw_url[-1:].isspace()
+    has_line_break = "\n" in raw_url or "\r" in raw_url
+    print(f"\n{label} redacted check:")
+    print(f"  scheme: {scheme}")
+    print(f"  pasted length: {len(raw_url)}")
+    print(f"  leading whitespace: {'yes' if leading_space else 'no'}")
+    print(f"  trailing whitespace: {'yes' if trailing_space else 'no'}")
+    print(f"  contains line breaks: {'yes' if has_line_break else 'no'}")
+    print(
+        "  pasted value contains sslmode=require: "
+        f"{'yes' if pasted_ssl_required else 'no'}"
+    )
+    print(f"  database name: {database}")
+    print(f"  host ending: {host[-12:] if host else '<unavailable>'}")
+    print(
+        "  script added sslmode=require: "
+        f"{'yes' if script_added_sslmode else 'no'}"
+    )
 
 
 def connection_identity(url: str) -> tuple[str, int, str]:
@@ -310,10 +378,25 @@ async def migrate() -> None:
             "Run this migration from an interactive terminal so database URLs "
             "can be entered without echo."
         )
-    source_url = getpass.getpass("Current PRODUCTION database URL (hidden): ")
-    target_url = getpass.getpass("Empty Railway database URL (hidden): ")
-    if not source_url or not target_url:
+    raw_source_url = getpass.getpass("Current PRODUCTION database URL (hidden): ")
+    raw_target_url = getpass.getpass("Empty Railway database URL (hidden): ")
+    if not raw_source_url or not raw_target_url:
         raise MigrationError("Both database URLs are required.")
+
+    source_url = clean_pasted_url(raw_source_url)
+    target_url = clean_pasted_url(raw_target_url)
+    print_redacted_url_check("Source", raw_source_url, source_url)
+    print_redacted_url_check("Target", raw_target_url, target_url)
+    workspace_url = os.environ.get("DATABASE_URL")
+    print(
+        "Source exactly matches workspace DATABASE_URL: "
+        f"{'yes' if workspace_url is not None and raw_source_url == workspace_url else 'no'}"
+    )
+    print(
+        "Target exactly matches source: "
+        f"{'yes' if raw_target_url == raw_source_url else 'no'}"
+    )
+
     if connection_identity(source_url) == connection_identity(target_url):
         raise MigrationError("Source and target must be different databases.")
 
