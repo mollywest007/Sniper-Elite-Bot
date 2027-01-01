@@ -167,9 +167,9 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                         else "OFF"
                     )
                     text = (
-                        f"🛑 *Stop-loss sold — {symbol}*\n\n"
+                        f"🛑 *Stop-loss recorded — {symbol}*\n\n"
                         f"Entry: `{result['entry_price_sol']:.9f} SOL`\n"
-                        f"Sell price: `{result['current_price_sol']:.9f} SOL`\n"
+                        f"Quote at close: `{result['current_price_sol']:.9f} SOL`\n"
                         f"Loss: `{result['realized_loss_sol']:.9f} SOL`\n"
                         f"Re-entry: `{reentry_state}`"
                     )
@@ -185,10 +185,6 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                             "\n\nRe-entry cancelled: "
                             f"{result['smart_cancel_reason']}."
                         )
-                    text += (
-                        "\n\n_Internal ledger close at the market quote. "
-                        "No on-chain swap, chain fees, or swap slippage were executed._"
-                    )
                     try:
                         await ctx.bot.send_message(
                             chat_id=int(user_id),
@@ -292,12 +288,11 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                     elif result["action"] == "bought":
                         await ctx.bot.send_message(
                             user_id,
-                            f"🔁 *Re-entry bought — {symbol}*\n\n"
+                            f"🔁 *Re-entry recorded — {symbol}*\n\n"
                             f"Entry price: `{result['price_sol']:.9f} SOL`\n"
                             f"Size: `{result['amount_sol']:.4f} SOL`\n"
                             f"Re-entries used: `{result['reentries_used']}/"
-                            f"{result['max_reentries']}`\n"
-                            "_This is an internal ledger entry, not an on-chain swap._",
+                            f"{result['max_reentries']}`",
                             parse_mode=ParseMode.MARKDOWN,
                         )
                 except Exception as exc:
