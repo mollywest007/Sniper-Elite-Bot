@@ -4,19 +4,26 @@
 from __future__ import annotations
 
 import asyncio
+import argparse
 import getpass
+import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 import asyncpg
 
 
 SYSTEM_SCHEMAS = ("pg_catalog", "information_schema")
+RESET_MANIFEST_DIR = Path(".local/migration-reset-manifests")
+INTERNAL_SCHEMA = "_system"
+INTERNAL_MIGRATION_TABLE = "replit_database_migrations"
 PG_URL_OPTIONS = {
     "sslmode": "PGSSLMODE",
     "sslrootcert": "PGSSLROOTCERT",
@@ -69,6 +76,7 @@ SELECT
            AND d.objid = t.oid AND d.deptype = 'e'
        ))
   + (SELECT COUNT(*) FROM pg_extension WHERE extname <> 'plpgsql')
+  + (SELECT COUNT(*) FROM pg_largeobject_metadata)
 """
 
 
@@ -89,9 +97,11 @@ def safe_failure(step: str, exc: Exception, sqlstate: str | None = None) -> Migr
     code = sqlstate or getattr(exc, "sqlstate", None)
     if not isinstance(code, str) or not re.fullmatch(r"[0-9A-Z]{5}", code):
         code = "not reported"
-    return MigrationError(
+    failure = MigrationError(
         f"{step} failed (error class: {type(exc).__name__}; SQLSTATE: {code})."
     )
+    failure.step = step
+    return failure
 
 
 async def run_async_step(step: str, operation):
@@ -116,6 +126,158 @@ def stderr_has_client_error(stderr_file, tool: str) -> bool:
     stderr_file.seek(0)
     prefix = f"{tool}: error:".encode()
     return any(line.startswith(prefix) for line in stderr_file)
+
+
+def redact_postgres_diagnostics(text: str, urls: tuple[str, ...]) -> str:
+    redacted = re.sub(
+        r"(?i)postgres(?:ql)?://[^\s\"'<>]+",
+        "[REDACTED DATABASE URL]",
+        text,
+    )
+    redacted = re.sub(
+        r"(?i)\b(host|hostaddr|user|username|password|passwd)\s*=\s*"
+        r"(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)",
+        r"\1=[REDACTED]",
+        redacted,
+    )
+    redacted = re.sub(
+        r"(?i)\b(role|user|username|password|passwd)\s+"
+        r"(?:\"[^\"]*\"|'[^']*'|[A-Za-z_][A-Za-z0-9_.-]*)",
+        r"\1 [REDACTED]",
+        redacted,
+    )
+    replacements: set[str] = set()
+    for url in urls:
+        if not url:
+            continue
+        replacements.add(url)
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            continue
+        for value in (parsed.hostname, parsed.username, parsed.password):
+            if value:
+                replacements.add(value)
+                replacements.add(unquote(value))
+        authority = parsed.netloc.rsplit("@", 1)[-1]
+        raw_host = authority
+        if raw_host.startswith("[") and "]" in raw_host:
+            raw_host = raw_host[1:raw_host.index("]")]
+        elif ":" in raw_host:
+            raw_host = raw_host.rsplit(":", 1)[0]
+        if raw_host:
+            replacements.add(raw_host)
+    for value in sorted(replacements, key=len, reverse=True):
+        if value:
+            redacted = re.sub(
+                re.escape(value),
+                "[REDACTED]",
+                redacted,
+                flags=re.IGNORECASE,
+            )
+    return redacted
+
+
+def object_description(command: str, operation: str | None = None) -> str:
+    command = re.sub(r"^\s*Command was:\s*", "", command, flags=re.IGNORECASE)
+    qualified_identifier = (
+        r'(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*)'
+        r'(?:\.(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*))*'
+    )
+    copy_match = re.match(
+        rf"\s*COPY\s+({qualified_identifier})", command, re.IGNORECASE
+    )
+    if copy_match:
+        return f"COPY of {copy_match.group(1)}"
+
+    create_match = re.match(
+        rf"\s*CREATE\s+(?:OR\s+REPLACE\s+)?"
+        rf"(TABLE|EXTENSION|TYPE|SCHEMA|SEQUENCE|INDEX|VIEW|"
+        rf"MATERIALIZED\s+VIEW|FUNCTION|PROCEDURE|DOMAIN|"
+        rf"TRIGGER|RULE)\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+        rf"({qualified_identifier})",
+        command,
+        re.IGNORECASE,
+    )
+    if create_match:
+        kind = " ".join(create_match.group(1).upper().split())
+        return f"CREATE {kind} {create_match.group(2)}"
+
+    alter_match = re.match(
+        rf"\s*ALTER\s+(TABLE|SCHEMA|TYPE|EXTENSION|SEQUENCE|"
+        rf"FUNCTION|PROCEDURE|DOMAIN)\s+({qualified_identifier})",
+        command,
+        re.IGNORECASE,
+    )
+    if alter_match:
+        kind = alter_match.group(1).upper()
+        action = " OWNER" if re.search(r"\bOWNER\s+TO\b", command, re.IGNORECASE) else ""
+        return f"ALTER {kind}{action} {alter_match.group(2)}"
+
+    if operation:
+        data_match = re.match(
+            r"pg_restore: processing data for table\s+(.+)$",
+            operation,
+            re.IGNORECASE,
+        )
+        if data_match:
+            return f"COPY of {data_match.group(1)}"
+        match = re.search(
+            r"pg_restore: (?:creating|processing data for table)\s+"
+            r"([A-Z ]+?)\s+(\"(?:[^\"]|\"\")*\"(?:\.\"(?:[^\"]|\"\")*\")?)",
+            operation,
+            re.IGNORECASE,
+        )
+        if match:
+            action = match.group(1).upper()
+            if action == "TABLE DATA":
+                return f"COPY of {match.group(2)}"
+            return f"CREATE {action} {match.group(2)}"
+    return "object/statement could not be identified"
+
+
+def restore_diagnostics(stderr_file, urls: tuple[str, ...]) -> str:
+    stderr_file.seek(0)
+    lines = stderr_file.read().decode("utf-8", errors="replace").splitlines()
+    error_indexes = [
+        index for index, line in enumerate(lines)
+        if line.startswith("pg_restore: error:")
+    ]
+    if not error_indexes:
+        return "Restore tool error lines were unavailable."
+
+    first_error = error_indexes[0]
+    operation = next(
+        (
+            line for line in reversed(lines[:first_error])
+            if line.startswith("pg_restore: creating ")
+            or line.startswith("pg_restore: processing data for table ")
+        ),
+        None,
+    )
+    command_lines = [
+        line for line in lines[first_error + 1:]
+        if line.startswith("Command was:")
+    ]
+    description = object_description(
+        command_lines[0] if command_lines else "",
+        operation,
+    )
+    description = redact_postgres_diagnostics(description, urls)
+
+    selected = []
+    for line in lines[first_error:]:
+        if line.startswith("pg_restore: error:") or line.startswith("Command was:"):
+            selected.append(redact_postgres_diagnostics(line, urls)[:1000])
+        if len(selected) >= 12:
+            break
+    if not selected:
+        return f"Restore object/statement: {description}\nRestore tool error lines were unavailable."
+    return (
+        f"Restore object/statement: {description}\n"
+        "Redacted restore tool details:\n"
+        + "\n".join(f"  {line}" for line in selected)
+    )
 
 
 def normalize_dsn(url: str) -> str:
@@ -151,7 +313,6 @@ def print_redacted_url_check(label: str, raw_url: str, cleaned_url: str) -> None
         scheme = parsed.scheme.lower()
         if scheme not in {"postgres", "postgresql"}:
             scheme = "invalid/other"
-        host = parsed.hostname or ""
         database = unquote(parsed.path.lstrip("/")) or "<missing>"
         pasted_options = parse_qs(pasted.query, keep_blank_values=True)
         pasted_ssl_required = any(
@@ -166,7 +327,6 @@ def print_redacted_url_check(label: str, raw_url: str, cleaned_url: str) -> None
         )
     except ValueError:
         scheme = "invalid/other"
-        host = ""
         database = "<unavailable>"
         pasted_ssl_required = False
         script_added_sslmode = False
@@ -185,7 +345,6 @@ def print_redacted_url_check(label: str, raw_url: str, cleaned_url: str) -> None
         f"{'yes' if pasted_ssl_required else 'no'}"
     )
     print(f"  database name: {database}")
-    print(f"  host ending: {host[-12:] if host else '<unavailable>'}")
     print(
         "  script added sslmode=require: "
         f"{'yes' if script_added_sslmode else 'no'}"
@@ -254,12 +413,20 @@ def quote_identifier(value: str) -> str:
 
 async def table_counts(connection: asyncpg.Connection) -> dict[str, int]:
     tables = await connection.fetch(
-        """SELECT schemaname, tablename
-           FROM pg_tables
-           WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
-             AND schemaname NOT LIKE 'pg_toast%'
-             AND schemaname NOT LIKE 'pg_temp_%'
-           ORDER BY schemaname, tablename"""
+        """SELECT n.nspname AS schemaname, c.relname AS tablename
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE c.relkind IN ('r', 'p')
+             AND n.nspname NOT IN ('pg_catalog', 'information_schema', '_system')
+             AND n.nspname NOT LIKE 'pg_toast%'
+             AND n.nspname NOT LIKE 'pg_temp_%'
+             AND c.relname <> 'replit_database_migrations'
+             AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+               WHERE d.classid = 'pg_class'::regclass
+                 AND d.objid = c.oid AND d.deptype = 'e'
+             )
+           ORDER BY n.nspname, c.relname"""
     )
     counts: dict[str, int] = {}
     for table in tables:
@@ -268,6 +435,333 @@ async def table_counts(connection: asyncpg.Connection) -> dict[str, int]:
         count = await connection.fetchval(f"SELECT COUNT(*) FROM {schema}.{name}")
         counts[f"{table['schemaname']}.{table['tablename']}"] = int(count)
     return counts
+
+
+async def target_inventory(connection: asyncpg.Connection) -> dict:
+    schemas = await connection.fetch(
+        """SELECT nspname
+           FROM pg_namespace
+           WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public', '_system')
+             AND nspname NOT LIKE 'pg_toast%'
+             AND nspname NOT LIKE 'pg_temp_%'
+           ORDER BY nspname"""
+    )
+    relations = await connection.fetch(
+        """SELECT n.nspname AS schema_name, c.relname AS object_name, c.relkind
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', '_system')
+             AND n.nspname NOT LIKE 'pg_toast%'
+             AND n.nspname NOT LIKE 'pg_temp_%'
+             AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+             AND c.relname <> 'replit_database_migrations'
+             AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+               WHERE d.classid = 'pg_class'::regclass
+                 AND d.objid = c.oid AND d.deptype = 'e'
+             )
+           ORDER BY n.nspname, c.relname, c.relkind"""
+    )
+    routines = await connection.fetch(
+        """SELECT n.nspname AS schema_name, p.proname AS object_name, p.prokind,
+                  pg_get_function_identity_arguments(p.oid) AS identity_arguments
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', '_system')
+             AND n.nspname NOT LIKE 'pg_toast%'
+             AND n.nspname NOT LIKE 'pg_temp_%'
+             AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+               WHERE d.classid = 'pg_proc'::regclass
+                 AND d.objid = p.oid AND d.deptype = 'e'
+             )
+           ORDER BY n.nspname, p.proname, p.prokind, identity_arguments"""
+    )
+    foreign_keys = await connection.fetch(
+        """SELECT n.nspname AS schema_name, c.relname AS table_name,
+                  con.conname AS constraint_name
+           FROM pg_constraint con
+           JOIN pg_class c ON c.oid = con.conrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE con.contype = 'f'
+             AND n.nspname NOT IN ('pg_catalog', 'information_schema', '_system')
+             AND n.nspname NOT LIKE 'pg_toast%'
+             AND n.nspname NOT LIKE 'pg_temp_%'
+             AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+               WHERE d.classid = 'pg_constraint'::regclass
+                 AND d.objid = con.oid AND d.deptype = 'e'
+             )
+           ORDER BY n.nspname, c.relname, con.conname"""
+    )
+    types = await connection.fetch(
+        """SELECT n.nspname AS schema_name, t.typname AS object_name, t.typtype
+           FROM pg_type t
+           JOIN pg_namespace n ON n.oid = t.typnamespace
+           WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', '_system')
+             AND n.nspname NOT LIKE 'pg_toast%'
+             AND n.nspname NOT LIKE 'pg_temp_%'
+             AND t.typtype IN ('d', 'e', 'c', 'r', 'm')
+             AND t.typrelid = 0
+             AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+               WHERE d.classid = 'pg_type'::regclass
+                 AND d.objid = t.oid AND d.deptype = 'e'
+             )
+           ORDER BY n.nspname, t.typname, t.typtype"""
+    )
+    extensions = await connection.fetch(
+        """SELECT extname FROM pg_extension
+           WHERE extname <> 'plpgsql'
+           ORDER BY extname"""
+    )
+    large_objects = await connection.fetch(
+        "SELECT oid::bigint AS oid FROM pg_largeobject_metadata ORDER BY oid"
+    )
+    counts = await table_counts(connection)
+    return {
+        "schemas": [row["nspname"] for row in schemas],
+        "relations": [
+            {
+                "schema": row["schema_name"],
+                "name": row["object_name"],
+                "kind": row["relkind"],
+            }
+            for row in relations
+        ],
+        "routines": [
+            {
+                "schema": row["schema_name"],
+                "name": row["object_name"],
+                "kind": row["prokind"],
+                "arguments": row["identity_arguments"],
+            }
+            for row in routines
+        ],
+        "foreign_keys": [
+            {
+                "schema": row["schema_name"],
+                "table": row["table_name"],
+                "name": row["constraint_name"],
+            }
+            for row in foreign_keys
+        ],
+        "types": [
+            {
+                "schema": row["schema_name"],
+                "name": row["object_name"],
+                "kind": row["typtype"],
+            }
+            for row in types
+        ],
+        "extensions": [row["extname"] for row in extensions],
+        "large_objects": [int(row["oid"]) for row in large_objects],
+        "table_counts": counts,
+    }
+
+
+def connection_fingerprint(url: str) -> str:
+    host, port, database = connection_identity(url)
+    identity = json.dumps([host, port, database], separators=(",", ":"))
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def target_fingerprint(url: str) -> str:
+    return connection_fingerprint(url)
+
+
+def reset_manifest_path(fingerprint: str) -> Path:
+    return RESET_MANIFEST_DIR / f"{fingerprint}.json"
+
+
+def clear_reset_manifest(target_url: str) -> None:
+    try:
+        reset_manifest_path(target_fingerprint(target_url)).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def save_reset_manifest(source_url: str, target_url: str, inventory: dict) -> None:
+    fingerprint = target_fingerprint(target_url)
+    RESET_MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
+    destination = reset_manifest_path(fingerprint)
+    temporary = destination.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "source_fingerprint": connection_fingerprint(source_url),
+                "target_fingerprint": fingerprint,
+                "inventory": inventory,
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    temporary.chmod(0o600)
+    temporary.replace(destination)
+
+
+def load_reset_manifest(source_url: str, target_url: str) -> dict:
+    fingerprint = target_fingerprint(target_url)
+    path = reset_manifest_path(fingerprint)
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise MigrationError(
+            "No failed-restore manifest exists for this target. "
+            "Reset refused because the script cannot identify restore-created objects."
+        ) from None
+    except (OSError, json.JSONDecodeError):
+        raise MigrationError(
+            "The failed-restore manifest is unreadable. Reset refused."
+        ) from None
+    if (
+        manifest.get("version") != 1
+        or manifest.get("source_fingerprint") != connection_fingerprint(source_url)
+        or manifest.get("target_fingerprint") != fingerprint
+        or not isinstance(manifest.get("inventory"), dict)
+    ):
+        raise MigrationError("The failed-restore manifest does not match this target.")
+    return manifest
+
+
+def inventory_has_objects(inventory: dict) -> bool:
+    return any(
+        inventory.get(key)
+        for key in (
+            "schemas",
+            "relations",
+            "routines",
+            "foreign_keys",
+            "types",
+            "extensions",
+            "large_objects",
+            "table_counts",
+        )
+    )
+
+
+def print_target_inventory(inventory: dict) -> None:
+    counts = inventory.get("table_counts", {})
+    print("\nTarget table row counts:")
+    if not counts:
+        print("(no application tables found)")
+    for table, count in sorted(counts.items()):
+        print(f"{table}\t{count}")
+
+
+def print_target_objects(inventory: dict) -> None:
+    found = False
+    for key, label in (
+        ("schemas", "application schemas"),
+        ("relations", "relations"),
+        ("routines", "routines"),
+        ("foreign_keys", "foreign-key constraints"),
+        ("types", "types"),
+        ("extensions", "extensions"),
+        ("large_objects", "large objects"),
+    ):
+        objects = inventory.get(key, [])
+        if objects:
+            found = True
+            print(f"\n{label}:")
+            for obj in objects:
+                print(f"  {obj}")
+    print(f"\nApplication objects found: {'yes' if found else 'no'}")
+
+
+def print_reset_plan(inventory: dict) -> None:
+    print_target_inventory(inventory)
+    for key, label in (
+        ("schemas", "created schemas"),
+        ("relations", "relations"),
+        ("routines", "routines"),
+        ("foreign_keys", "foreign-key constraints"),
+        ("types", "types"),
+        ("extensions", "extensions"),
+        ("large_objects", "large objects"),
+    ):
+        objects = inventory.get(key, [])
+        if objects:
+            print(f"\n{label}:")
+            for obj in objects:
+                print(f"  {obj}")
+
+
+def qualified_name(schema: str, name: str) -> str:
+    return f"{quote_identifier(schema)}.{quote_identifier(name)}"
+
+
+async def drop_manifest_objects(connection: asyncpg.Connection, inventory: dict) -> None:
+    relation_order = {"v": 0, "m": 1, "f": 2, "r": 3, "p": 3, "S": 4}
+    relation_commands = {
+        "m": "MATERIALIZED VIEW",
+        "v": "VIEW",
+        "f": "FOREIGN TABLE",
+        "r": "TABLE",
+        "p": "TABLE",
+        "S": "SEQUENCE",
+    }
+    for relation in sorted(
+        inventory.get("relations", []),
+        key=lambda item: (relation_order.get(item["kind"], 99), item["schema"], item["name"]),
+    ):
+        if relation["kind"] in {"m", "v"}:
+            command = relation_commands[relation["kind"]]
+            await connection.execute(
+                f"DROP {command} IF EXISTS "
+                f"{qualified_name(relation['schema'], relation['name'])}"
+            )
+
+    for foreign_key in inventory.get("foreign_keys", []):
+        await connection.execute(
+            f"ALTER TABLE "
+            f"{qualified_name(foreign_key['schema'], foreign_key['table'])} "
+            f"DROP CONSTRAINT IF EXISTS {quote_identifier(foreign_key['name'])}"
+        )
+
+    for routine in inventory.get("routines", []):
+        kind = {"a": "AGGREGATE", "p": "PROCEDURE"}.get(
+            routine["kind"], "FUNCTION"
+        )
+        await connection.execute(
+            f"DROP {kind} IF EXISTS "
+            f"{qualified_name(routine['schema'], routine['name'])}"
+            f"({routine['arguments']})"
+        )
+
+    for relation in sorted(
+        inventory.get("relations", []),
+        key=lambda item: (relation_order.get(item["kind"], 99), item["schema"], item["name"]),
+    ):
+        if relation["kind"] in {"m", "v"}:
+            continue
+        command = relation_commands.get(relation["kind"])
+        if command is None:
+            raise MigrationError("Manifest contains an unsupported relation kind; reset refused.")
+        await connection.execute(
+            f"DROP {command} IF EXISTS "
+            f"{qualified_name(relation['schema'], relation['name'])}"
+        )
+
+    for type_obj in inventory.get("types", []):
+        command = "DOMAIN" if type_obj["kind"] == "d" else "TYPE"
+        await connection.execute(
+            f"DROP {command} IF EXISTS "
+            f"{qualified_name(type_obj['schema'], type_obj['name'])}"
+        )
+
+    for extension in inventory.get("extensions", []):
+        await connection.execute(
+            f"DROP EXTENSION IF EXISTS {quote_identifier(extension)}"
+        )
+
+    for schema in inventory.get("schemas", []):
+        await connection.execute(f"DROP SCHEMA IF EXISTS {quote_identifier(schema)}")
+
+    for object_id in inventory.get("large_objects", []):
+        await connection.fetchval("SELECT lo_unlink($1::oid)", object_id)
 
 
 async def target_is_empty(target_url: str) -> bool:
@@ -291,6 +785,8 @@ def stream_dump_to_target(
     source_env: dict[str, str],
     target_env: dict[str, str],
     snapshot_id: str,
+    source_url: str,
+    target_url: str,
 ) -> None:
     for tool in ("pg_dump", "pg_restore"):
         if not shutil.which(tool):
@@ -306,8 +802,12 @@ def stream_dump_to_target(
                     "pg_dump",
                     "--format=custom",
                     "--blobs",
+                    "--exclude-schema=_system",
+                    f"--exclude-table={INTERNAL_MIGRATION_TABLE}",
+                    "--exclude-extension=neon*",
                     "--no-owner",
-                    "--no-acl",
+                    "--no-privileges",
+                    "--no-comments",
                     f"--snapshot={snapshot_id}",
                 ],
                 env=source_env,
@@ -323,8 +823,10 @@ def stream_dump_to_target(
                     "pg_restore",
                     "--exit-on-error",
                     "--single-transaction",
+                    "--verbose",
                     "--no-owner",
-                    "--no-acl",
+                    "--no-privileges",
+                    "--no-comments",
                     "-",
                 ],
                 env=target_env,
@@ -344,11 +846,16 @@ def stream_dump_to_target(
                 restore_stderr, "pg_restore"
             ):
                 code = stderr_sqlstate(restore_stderr)
-                raise safe_failure(
+                failure = safe_failure(
                     "restore",
                     PostgreSQLClientError(),
                     code,
                 )
+                failure.args = (
+                    f"{failure}\n"
+                    f"{restore_diagnostics(restore_stderr, (source_url, target_url))}",
+                )
+                raise failure
             code = stderr_sqlstate(dump_stderr)
             raise safe_failure(
                 "dump",
@@ -370,6 +877,131 @@ def print_count_comparison(
         if source_count != target_count:
             mismatches.append(table)
     return mismatches
+
+
+async def record_failed_restore(source_url: str, target_url: str) -> None:
+    try:
+        target = await asyncpg.connect(normalize_dsn(target_url))
+        try:
+            inventory = await target_inventory(target)
+        finally:
+            await target.close()
+        if inventory_has_objects(inventory):
+            save_reset_manifest(source_url, target_url, inventory)
+            print(
+                "\nA local reset manifest was saved for objects currently in the "
+                "target. It contains object names and counts only, not connection details."
+            )
+        else:
+            clear_reset_manifest(target_url)
+            print(
+                "\nThe target has no application objects after the failed "
+                "single-transaction restore; no reset is needed."
+            )
+    except Exception as exc:
+        print(
+            "\nCould not safely record target objects for reset. "
+            + str(safe_failure("check target after restore failure", exc)),
+            file=sys.stderr,
+        )
+
+
+async def check_target_mode() -> None:
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise MigrationError(
+            "Run this check from an interactive terminal so the target URL "
+            "can be entered without echo."
+        )
+    raw_target_url = getpass.getpass("Railway target database URL (hidden): ")
+    if not raw_target_url:
+        raise MigrationError("A target database URL is required.")
+    target_url = clean_pasted_url(raw_target_url)
+    print_redacted_url_check("Target", raw_target_url, target_url)
+    target = await run_async_step(
+        "connect to target", asyncpg.connect(normalize_dsn(target_url))
+    )
+    try:
+        inventory = await run_async_step("check target", target_inventory(target))
+    finally:
+        await target.close()
+    print_target_inventory(inventory)
+    print_target_objects(inventory)
+    manifest_available = reset_manifest_path(target_fingerprint(target_url)).is_file()
+    print(
+        "Failed-restore reset manifest available: "
+        f"{'yes' if manifest_available else 'no'}"
+    )
+    print("\nRead-only check complete; no target data or schema was changed.")
+
+
+async def reset_target_mode() -> None:
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise MigrationError(
+            "Run reset from an interactive terminal so database URLs can be "
+            "entered without echo."
+        )
+    raw_source_url = getpass.getpass("Source database URL (hidden, comparison only): ")
+    raw_target_url = getpass.getpass("Railway target database URL (hidden): ")
+    if not raw_source_url or not raw_target_url:
+        raise MigrationError("Both source and target URLs are required.")
+    source_url = clean_pasted_url(raw_source_url)
+    target_url = clean_pasted_url(raw_target_url)
+    print_redacted_url_check("Source", raw_source_url, source_url)
+    print_redacted_url_check("Target", raw_target_url, target_url)
+
+    source_identity = connection_identity(source_url)
+    target_identity = connection_identity(target_url)
+    print(f"Target is the same database as source: {'yes' if target_identity == source_identity else 'no'}")
+    if target_identity == source_identity:
+        raise MigrationError("Reset refused because source and target are the same database.")
+
+    manifest = load_reset_manifest(source_url, target_url)
+    expected = manifest["inventory"]
+    target = await run_async_step(
+        "connect to target", asyncpg.connect(normalize_dsn(target_url))
+    )
+    try:
+        current = await run_async_step("check target", target_inventory(target))
+    finally:
+        await target.close()
+    if current != expected:
+        raise MigrationError(
+            "Target contents differ from the saved failed-restore manifest. "
+            "Reset refused to avoid deleting unrelated or changed data."
+        )
+
+    print_reset_plan(expected)
+    confirmation = input(
+        "\nThis will drop only the unchanged objects recorded from the failed restore. "
+        "Type RESET to continue: "
+    )
+    if confirmation != "RESET":
+        print("Cancelled. The target was not changed.")
+        return
+
+    target = await run_async_step(
+        "connect to target", asyncpg.connect(normalize_dsn(target_url))
+    )
+    transaction = target.transaction()
+    await run_async_step("reset target", transaction.start())
+    try:
+        current = await run_async_step("check target", target_inventory(target))
+        if current != expected:
+            raise MigrationError(
+                "Target contents changed after confirmation. Reset refused."
+            )
+        await drop_manifest_objects(target, expected)
+        await transaction.commit()
+    except MigrationError:
+        await transaction.rollback()
+        raise
+    except Exception as exc:
+        await transaction.rollback()
+        raise safe_failure("reset target", exc) from None
+    finally:
+        await target.close()
+    clear_reset_manifest(target_url)
+    print("\nReset completed. Only the unchanged manifest objects were removed.")
 
 
 async def migrate() -> None:
@@ -426,11 +1058,18 @@ async def migrate() -> None:
             print("Cancelled. No data was copied.")
             return
 
-        stream_dump_to_target(
-            libpq_environment(source_url),
-            libpq_environment(target_url),
-            snapshot_id,
-        )
+        try:
+            stream_dump_to_target(
+                libpq_environment(source_url),
+                libpq_environment(target_url),
+                snapshot_id,
+                source_url,
+                target_url,
+            )
+        except MigrationError as exc:
+            if getattr(exc, "step", None) == "restore":
+                await record_failed_restore(source_url, target_url)
+            raise
     finally:
         await transaction.rollback()
         await source.close()
@@ -449,13 +1088,38 @@ async def migrate() -> None:
             "Row counts differ for: " + ", ".join(mismatches)
             + ". Do not rerun into this now-populated target."
         )
+    clear_reset_manifest(target_url)
     print("\nMigration verified: all table row counts match.")
     print("The source database was only read; no source rows or schema were changed.")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Safely copy a read-only production PostgreSQL snapshot to Railway."
+    )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--check-target",
+        action="store_true",
+        help="Read-only list of Railway target tables and row counts.",
+    )
+    modes.add_argument(
+        "--reset-target",
+        action="store_true",
+        help="Reset only unchanged objects recorded after a failed restore.",
+    )
+    return parser.parse_args()
+
+
 def main() -> int:
     try:
-        asyncio.run(migrate())
+        args = parse_args()
+        if args.check_target:
+            asyncio.run(check_target_mode())
+        elif args.reset_target:
+            asyncio.run(reset_target_mode())
+        else:
+            asyncio.run(migrate())
         return 0
     except MigrationError as exc:
         print(f"Migration stopped: {exc}", file=sys.stderr)
