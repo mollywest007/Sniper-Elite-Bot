@@ -167,9 +167,9 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                         else "OFF"
                     )
                     text = (
-                        f"🛑 *Stop-loss recorded — {symbol}*\n\n"
+                        f"🛑 *Stop-loss sold (internal ledger) — {symbol}*\n\n"
                         f"Entry: `{result['entry_price_sol']:.9f} SOL`\n"
-                        f"Quote at close: `{result['current_price_sol']:.9f} SOL`\n"
+                        f"Sell quote: `{result['current_price_sol']:.9f} SOL`\n"
                         f"Loss: `{result['realized_loss_sol']:.9f} SOL`\n"
                         f"Re-entry: `{reentry_state}`"
                     )
@@ -288,7 +288,7 @@ async def monitor_positions(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                     elif result["action"] == "bought":
                         await ctx.bot.send_message(
                             user_id,
-                            f"🔁 *Re-entry recorded — {symbol}*\n\n"
+                            f"🔁 *Re-entry bought (internal ledger) — {symbol}*\n\n"
                             f"Entry price: `{result['price_sol']:.9f} SOL`\n"
                             f"Size: `{result['amount_sol']:.4f} SOL`\n"
                             f"Re-entries used: `{result['reentries_used']}/"
