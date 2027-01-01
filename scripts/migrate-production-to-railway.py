@@ -795,67 +795,82 @@ def stream_dump_to_target(
                 FileNotFoundError(tool),
             )
 
-    with tempfile.TemporaryFile() as dump_stderr, tempfile.TemporaryFile() as restore_stderr:
-        try:
-            dump = subprocess.Popen(
-                [
-                    "pg_dump",
-                    "--format=custom",
-                    "--blobs",
-                    "--exclude-schema=_system",
-                    f"--exclude-table={INTERNAL_MIGRATION_TABLE}",
-                    "--exclude-extension=neon*",
-                    "--no-owner",
-                    "--no-privileges",
-                    "--no-comments",
-                    f"--snapshot={snapshot_id}",
-                ],
-                env=source_env,
-                stdout=subprocess.PIPE,
-                stderr=dump_stderr,
-            )
-        except Exception as exc:
-            raise safe_failure("dump", exc) from None
-        assert dump.stdout is not None
-        try:
-            restore = subprocess.Popen(
-                pg_restore_command(target_env),
-                env=target_env,
-                stdin=dump.stdout,
-                stdout=subprocess.DEVNULL,
-                stderr=restore_stderr,
-            )
-        except Exception as exc:
-            dump.terminate()
-            dump.wait()
-            raise safe_failure("restore", exc) from None
-        dump.stdout.close()
-        restore_code = restore.wait()
-        dump_code = dump.wait()
-        if dump_code != 0 or restore_code != 0:
-            if restore_code != 0 and stderr_has_client_error(
-                restore_stderr, "pg_restore"
-            ):
-                code = stderr_sqlstate(restore_stderr)
-                failure = safe_failure(
+    with tempfile.TemporaryDirectory(
+        prefix="railway-postgres-migration-",
+        dir="/tmp",
+    ) as private_dir:
+        os.chmod(private_dir, 0o700)
+        dump_fd, dump_filename = tempfile.mkstemp(
+            prefix="snapshot-",
+            suffix=".dump",
+            dir=private_dir,
+        )
+        dump_path = Path(dump_filename)
+        with (
+            tempfile.TemporaryFile() as dump_stderr,
+            tempfile.TemporaryFile() as restore_stderr,
+        ):
+            try:
+                with os.fdopen(dump_fd, "wb") as dump_file:
+                    dump_result = subprocess.run(
+                        [
+                            "pg_dump",
+                            "--format=custom",
+                            "--blobs",
+                            "--exclude-schema=_system",
+                            f"--exclude-table={INTERNAL_MIGRATION_TABLE}",
+                            "--exclude-extension=neon*",
+                            "--no-owner",
+                            "--no-privileges",
+                            "--no-comments",
+                            f"--snapshot={snapshot_id}",
+                        ],
+                        env=source_env,
+                        stdout=dump_file,
+                        stderr=dump_stderr,
+                        check=False,
+                    )
+            except Exception as exc:
+                raise safe_failure("dump", exc) from None
+            if dump_result.returncode != 0:
+                raise safe_failure(
+                    "dump",
+                    PostgreSQLClientError(),
+                    stderr_sqlstate(dump_stderr),
+                )
+
+            try:
+                restore_result = subprocess.run(
+                    pg_restore_command(target_env, dump_path),
+                    env=target_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=restore_stderr,
+                    check=False,
+                )
+            except Exception as exc:
+                raise safe_failure("restore", exc) from None
+            if restore_result.returncode != 0:
+                if stderr_has_client_error(restore_stderr, "pg_restore"):
+                    failure = safe_failure(
+                        "restore",
+                        PostgreSQLClientError(),
+                        stderr_sqlstate(restore_stderr),
+                    )
+                    failure.args = (
+                        f"{failure}\n"
+                        f"{restore_diagnostics(restore_stderr, (source_url, target_url))}",
+                    )
+                    raise failure
+                raise safe_failure(
                     "restore",
                     PostgreSQLClientError(),
-                    code,
+                    stderr_sqlstate(restore_stderr),
                 )
-                failure.args = (
-                    f"{failure}\n"
-                    f"{restore_diagnostics(restore_stderr, (source_url, target_url))}",
-                )
-                raise failure
-            code = stderr_sqlstate(dump_stderr)
-            raise safe_failure(
-                "dump",
-                PostgreSQLClientError(),
-                code,
-            )
 
 
-def pg_restore_command(target_env: dict[str, str]) -> list[str]:
+def pg_restore_command(
+    target_env: dict[str, str], dump_path: Path
+) -> list[str]:
     database_name = target_env.get("PGDATABASE")
     if not database_name:
         raise MigrationError("Target database name is missing from the parsed connection settings.")
@@ -869,7 +884,7 @@ def pg_restore_command(target_env: dict[str, str]) -> list[str]:
         "--no-owner",
         "--no-privileges",
         "--no-comments",
-        "-",
+        str(dump_path),
     ]
 
 
