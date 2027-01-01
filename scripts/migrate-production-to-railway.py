@@ -819,16 +819,7 @@ def stream_dump_to_target(
         assert dump.stdout is not None
         try:
             restore = subprocess.Popen(
-                [
-                    "pg_restore",
-                    "--exit-on-error",
-                    "--single-transaction",
-                    "--verbose",
-                    "--no-owner",
-                    "--no-privileges",
-                    "--no-comments",
-                    "-",
-                ],
+                pg_restore_command(target_env),
                 env=target_env,
                 stdin=dump.stdout,
                 stdout=subprocess.DEVNULL,
@@ -862,6 +853,24 @@ def stream_dump_to_target(
                 PostgreSQLClientError(),
                 code,
             )
+
+
+def pg_restore_command(target_env: dict[str, str]) -> list[str]:
+    database_name = target_env.get("PGDATABASE")
+    if not database_name:
+        raise MigrationError("Target database name is missing from the parsed connection settings.")
+    return [
+        "pg_restore",
+        "--dbname",
+        database_name,
+        "--exit-on-error",
+        "--single-transaction",
+        "--verbose",
+        "--no-owner",
+        "--no-privileges",
+        "--no-comments",
+        "-",
+    ]
 
 
 def print_count_comparison(
