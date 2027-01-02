@@ -12,3 +12,4 @@
 - [Telegram update filters](telegram-update-filters.md) — explicitly request callback updates when polling; Telegram can retain the prior webhook's allowed-update filter.
 - [Telegram startup lifecycle](telegram-startup-lifecycle.md) — this bot should restart on workspace boot, not run 24/7; preserve the workspace-scoped startup hook.
 - [Smart stop-loss scope](smart-sl-scope.md) — Smart SL uses internal-ledger accounting and quote/liquidity checks only; don't imply real swaps or rug detection.
+- [Per-user bot settings](per-user-bot-settings.md) — user preference writes must be keyed by Telegram ID; treat the legacy settings row as read-only initial defaults.

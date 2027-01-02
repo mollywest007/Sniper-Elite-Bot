@@ -169,6 +169,25 @@ export const settingsTable = pgTable("settings", {
   sessionTimeoutMinutes: integer("session_timeout_minutes").notNull().default(30),
 });
 
+// Telegram bot settings are per-user; the settings row above remains global.
+export const botUserSettingsTable = pgTable("bot_user_settings", {
+  telegramUserId: bigint("telegram_user_id", { mode: "number" }).primaryKey(),
+  defaultBuyAmountSol: numeric("default_buy_amount_sol", { precision: 18, scale: 9 }).notNull().default("1"),
+  defaultSlippagePercent: numeric("default_slippage_percent", { precision: 6, scale: 2 }).notNull().default("10"),
+  defaultPriorityFee: priorityFeeEnum("default_priority_fee").notNull().default("auto"),
+  autoApprove: boolean("auto_approve").notNull().default(false),
+  notifyBuy: boolean("notify_buy").notNull().default(true),
+  notifySell: boolean("notify_sell").notNull().default(true),
+  notifySniper: boolean("notify_sniper").notNull().default(true),
+  notifyWallet: boolean("notify_wallet").notNull().default(true),
+  pinLockEnabled: boolean("pin_lock_enabled").notNull().default(false),
+  sessionTimeoutMinutes: integer("session_timeout_minutes").notNull().default(30),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const insertBotUserSettingsSchema = createInsertSchema(botUserSettingsTable);
+export type BotUserSettings = typeof botUserSettingsTable.$inferSelect;
+
 export const insertSettingsSchema = createInsertSchema(settingsTable).omit({ id: true });
 export type InsertSettings = z.infer<typeof insertSettingsSchema>;
 export type Settings = typeof settingsTable.$inferSelect;

@@ -9,7 +9,7 @@ from telegram.error import BadRequest, NetworkError, TelegramError
 
 from ..database import (
     credit_user_deposit, get_display_balance, get_user_balance, touch_bot_user,
-    get_or_create_settings, update_settings,
+    get_or_create_user_settings, update_user_settings,
     get_user_transactions, get_trade_history, get_snipers, execute_user_trade, update_sniper_status,
     get_positions, get_copy_trades, get_limit_orders, settle_position_if_triggered,
     get_successful_snipe_count,
@@ -1223,7 +1223,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
 
     # ── Settings ──────────────────────────────────────────────────────────
     if data == "settings:menu":
-        s = await get_or_create_settings()
+        s = await get_or_create_user_settings(user_id)
         return await _edit(
             query,
             f"⚙️ *Settings*\n\n"
@@ -1264,9 +1264,8 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             "autoApprove": "auto_approve",
         }
         if field in allowed:
-            s = await get_or_create_settings()
-            await update_settings(s["id"], **{col_map[field]: val})
-        s2 = await get_or_create_settings()
+            await update_user_settings(user_id, **{col_map[field]: val})
+        s2 = await get_or_create_user_settings(user_id)
         return await _edit(
             query,
             f"⚙️ *Settings*\n\n"
@@ -1295,7 +1294,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
 
     # ── Security ──────────────────────────────────────────────────────────
     if data == "security:menu":
-        s = await get_or_create_settings()
+        s = await get_or_create_user_settings(user_id)
         return await _edit(
             query,
             f"🔐 *Security*\n\n"
@@ -1317,8 +1316,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
 
     if data.startswith("security:togglePin:"):
         val = data.split(":")[2] == "true"
-        s = await get_or_create_settings()
-        await update_settings(s["id"], pin_lock_enabled=val)
+        await update_user_settings(user_id, pin_lock_enabled=val)
         return await _edit(
             query,
             f"{'✅ ' if val else ''}PIN Lock *{'enabled' if val else 'disabled'}*.",

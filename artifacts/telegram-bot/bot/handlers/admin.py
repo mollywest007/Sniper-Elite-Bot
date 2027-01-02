@@ -40,6 +40,7 @@ _MAX_MINIMUM_SOL = Decimal("999999999.999999999")
 _MAX_BLOCK_REASON_LENGTH = 300
 _RESET_COUNT_LABELS = (
     ("bot_users", "User records"),
+    ("bot_user_settings", "Personal settings rows"),
     ("custom_snipe_minimums", "Custom snipe minimum rows"),
     ("bot_accounts", "Account and balance rows"),
     ("bot_transactions", "Deposit/trade ledger rows"),

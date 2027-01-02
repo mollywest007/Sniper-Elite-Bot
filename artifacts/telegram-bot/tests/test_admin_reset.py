@@ -29,6 +29,7 @@ from bot.state import (
 
 RESET_COUNTS = {
     "bot_users": 1,
+    "bot_user_settings": 0,
     "custom_snipe_minimums": 0,
     "bot_accounts": 1,
     "bot_transactions": 2,
@@ -352,13 +353,14 @@ class UserResetTransactionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(connection.transaction_entered)
         self.assertTrue(connection.transaction_exited)
-        self.assertEqual(len(connection.executed), 11)
+        self.assertEqual(len(connection.executed), 12)
         self.assertTrue(
             all("WHERE " in statement and "$1" in statement for statement in connection.executed)
         )
         joined = " ".join(connection.executed).lower()
         self.assertNotIn("wallets", joined)
-        self.assertNotIn("settings", joined)
+        self.assertNotIn("delete from settings ", joined)
+        self.assertIn("delete from bot_user_settings", joined)
         self.assertNotIn("notifications", joined)
 
     async def test_changed_counts_abort_before_any_delete(self):

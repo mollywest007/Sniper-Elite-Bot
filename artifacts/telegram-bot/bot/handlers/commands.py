@@ -4,7 +4,11 @@ from telegram import Update
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
-from ..database import get_wallet_valuation, get_or_create_settings, update_settings, touch_bot_user
+from ..database import (
+    get_wallet_valuation,
+    update_user_settings,
+    touch_bot_user,
+)
 from ..dashboard import send_dashboard
 from ..keyboards import kb_back, kb_wallet, kb_wallet_setup
 from ..screens import screen_wallet, screen_wallet_setup
@@ -156,25 +160,27 @@ async def cmd_set(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
     key = args[0].lower()
     val = args[1]
-    s = await get_or_create_settings()
-
     try:
         if key == "buy_amount":
             amount = float(val)
             if amount <= 0:
                 raise ValueError
-            await update_settings(s["id"], default_buy_amount_sol=f"{amount:.9f}")
+            await update_user_settings(
+                user.id, default_buy_amount_sol=f"{amount:.9f}"
+            )
             await _reply(update, user.id, f"Buy amount set to `{amount:.4f} SOL`", parse_mode=ParseMode.MARKDOWN)
         elif key == "slippage":
             pct = float(val)
             if pct <= 0 or pct > 100:
                 raise ValueError
-            await update_settings(s["id"], default_slippage_percent=f"{pct:.2f}")
+            await update_user_settings(
+                user.id, default_slippage_percent=f"{pct:.2f}"
+            )
             await _reply(update, user.id, f"Slippage set to `{pct:.1f}%`", parse_mode=ParseMode.MARKDOWN)
         elif key == "fee":
             if val not in ("auto", "low", "medium", "high"):
                 raise ValueError
-            await update_settings(s["id"], default_priority_fee=val)
+            await update_user_settings(user.id, default_priority_fee=val)
             await _reply(update, user.id, f"Priority fee set to `{val}`", parse_mode=ParseMode.MARKDOWN)
         else:
             await _reply(

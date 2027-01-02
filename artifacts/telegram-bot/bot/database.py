@@ -59,6 +59,7 @@ RAILWAY_REQUIRED_TABLES = {
     "bot_manual_payouts",
     "bot_transactions",
     "bot_users",
+    "bot_user_settings",
     "copy_trades",
     "custom_snipe_minimums",
     "dca_setups",
@@ -127,6 +128,23 @@ async def seed() -> None:
         await conn.execute(
             """ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS
                last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"""
+        )
+        await conn.execute(
+            """CREATE TABLE IF NOT EXISTS bot_user_settings (
+                telegram_user_id BIGINT PRIMARY KEY
+                    REFERENCES bot_users(telegram_id) ON DELETE CASCADE,
+                default_buy_amount_sol NUMERIC(18,9) NOT NULL DEFAULT 1,
+                default_slippage_percent NUMERIC(6,2) NOT NULL DEFAULT 10,
+                default_priority_fee priority_fee NOT NULL DEFAULT 'auto',
+                auto_approve BOOLEAN NOT NULL DEFAULT FALSE,
+                notify_buy BOOLEAN NOT NULL DEFAULT TRUE,
+                notify_sell BOOLEAN NOT NULL DEFAULT TRUE,
+                notify_sniper BOOLEAN NOT NULL DEFAULT TRUE,
+                notify_wallet BOOLEAN NOT NULL DEFAULT TRUE,
+                pin_lock_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                session_timeout_minutes INTEGER NOT NULL DEFAULT 30,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )"""
         )
         await conn.execute(
             """CREATE TABLE IF NOT EXISTS bot_accounts (
@@ -1201,6 +1219,7 @@ async def _fetch_user_reset_counts(conn: asyncpg.Connection, user_id: int) -> di
     row = await conn.fetchrow(
         """SELECT
              (SELECT count(*) FROM bot_users WHERE telegram_id=$1) AS bot_users,
+             (SELECT count(*) FROM bot_user_settings WHERE telegram_user_id=$1) AS bot_user_settings,
              (SELECT count(*) FROM custom_snipe_minimums WHERE telegram_user_id=$1) AS custom_snipe_minimums,
              (SELECT count(*) FROM bot_accounts WHERE telegram_user_id=$1) AS bot_accounts,
              (SELECT count(*) FROM bot_transactions WHERE telegram_user_id=$1) AS bot_transactions,
@@ -1249,6 +1268,7 @@ async def reset_user_account_data(
                 )
 
             for statement in (
+                "DELETE FROM bot_user_settings WHERE telegram_user_id=$1",
                 "DELETE FROM custom_snipe_minimums WHERE telegram_user_id=$1",
                 "DELETE FROM bot_transactions WHERE telegram_user_id=$1",
                 "DELETE FROM bot_manual_payouts WHERE telegram_user_id=$1",
@@ -2098,24 +2118,119 @@ async def get_wallet() -> Optional[dict[str, Any]]:
         return dict(row) if row else None
 
 
-async def get_or_create_settings() -> dict[str, Any]:
-    async with pool().acquire() as conn:
-        row = await conn.fetchrow("SELECT * FROM settings LIMIT 1")
-        if row:
-            return dict(row)
-        row = await conn.fetchrow("INSERT INTO settings DEFAULT VALUES RETURNING *")
-        return dict(row)
+USER_SETTINGS_COLUMNS = frozenset(
+    {
+        "default_buy_amount_sol",
+        "default_slippage_percent",
+        "default_priority_fee",
+        "auto_approve",
+        "notify_buy",
+        "notify_sell",
+        "notify_sniper",
+        "notify_wallet",
+        "pin_lock_enabled",
+        "session_timeout_minutes",
+    }
+)
 
 
-async def update_settings(settings_id: int, **kwargs: Any) -> None:
-    if not kwargs:
-        return
-    cols = ", ".join(f"{k}=${i+2}" for i, k in enumerate(kwargs))
-    vals = list(kwargs.values())
-    async with pool().acquire() as conn:
+async def _ensure_user_settings_row(
+    conn: asyncpg.Connection, user_id: int
+) -> asyncpg.Record:
+    await conn.execute(
+        """INSERT INTO bot_users (telegram_id)
+           VALUES ($1)
+           ON CONFLICT DO NOTHING""",
+        user_id,
+    )
+    await conn.fetchrow(
+        "SELECT telegram_id FROM bot_users WHERE telegram_id=$1 FOR UPDATE",
+        user_id,
+    )
+    existing = await conn.fetchrow(
+        "SELECT * FROM bot_user_settings WHERE telegram_user_id=$1",
+        user_id,
+    )
+    if existing:
+        return existing
+
+    legacy = await conn.fetchrow(
+        """SELECT default_buy_amount_sol, default_slippage_percent,
+                  default_priority_fee, auto_approve, notify_buy, notify_sell,
+                  notify_sniper, notify_wallet, pin_lock_enabled,
+                  session_timeout_minutes
+           FROM settings
+           ORDER BY id
+           LIMIT 1"""
+    )
+    if legacy:
         await conn.execute(
-            f"UPDATE settings SET {cols} WHERE id=$1", settings_id, *vals
+            """INSERT INTO bot_user_settings
+                   (telegram_user_id, default_buy_amount_sol,
+                    default_slippage_percent, default_priority_fee, auto_approve,
+                    notify_buy, notify_sell, notify_sniper, notify_wallet,
+                    pin_lock_enabled, session_timeout_minutes)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+               ON CONFLICT (telegram_user_id) DO NOTHING""",
+            user_id,
+            legacy["default_buy_amount_sol"],
+            legacy["default_slippage_percent"],
+            legacy["default_priority_fee"],
+            legacy["auto_approve"],
+            legacy["notify_buy"],
+            legacy["notify_sell"],
+            legacy["notify_sniper"],
+            legacy["notify_wallet"],
+            legacy["pin_lock_enabled"],
+            legacy["session_timeout_minutes"],
         )
+    else:
+        await conn.execute(
+            """INSERT INTO bot_user_settings (telegram_user_id)
+               VALUES ($1)
+               ON CONFLICT (telegram_user_id) DO NOTHING""",
+            user_id,
+        )
+    return await conn.fetchrow(
+        "SELECT * FROM bot_user_settings WHERE telegram_user_id=$1",
+        user_id,
+    )
+
+
+async def get_or_create_user_settings(user_id: int) -> dict[str, Any]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await _ensure_user_settings_row(conn, user_id)
+    return dict(row)
+
+
+async def update_user_settings(user_id: int, **kwargs: Any) -> dict[str, Any]:
+    invalid_columns = set(kwargs) - USER_SETTINGS_COLUMNS
+    if invalid_columns:
+        raise ValueError("Unsupported user setting.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await _ensure_user_settings_row(conn, user_id)
+            if kwargs:
+                columns = list(kwargs)
+                assignments = ", ".join(
+                    f"{column}=${index + 2}"
+                    for index, column in enumerate(columns)
+                )
+                row = await conn.fetchrow(
+                    f"""UPDATE bot_user_settings
+                        SET {assignments}, updated_at=NOW()
+                        WHERE telegram_user_id=$1
+                        RETURNING *""",
+                    user_id,
+                    *(kwargs[column] for column in columns),
+                )
+            else:
+                row = await conn.fetchrow(
+                    "SELECT * FROM bot_user_settings WHERE telegram_user_id=$1",
+                    user_id,
+                )
+    return dict(row)
 
 
 async def get_trades(limit: int = 8, user_id: int | None = None) -> list[dict[str, Any]]:
